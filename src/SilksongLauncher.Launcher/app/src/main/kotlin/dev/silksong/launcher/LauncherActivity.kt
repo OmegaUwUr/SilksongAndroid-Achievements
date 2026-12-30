@@ -486,6 +486,31 @@ class LauncherActivity : Activity() {
         }
     }
 
+    /**
+     * When a cloud operation failed because the sign-in itself is gone --
+     * Steam or GOG no longer takes the saved token -- says so, and signs out.
+     *
+     * Kept otherwise, a dead sign-in leaves the button reading "Signed into
+     * Steam" while every sync fails the same way, with the reason only in the
+     * log. Playing is never held up by it: a pre-launch pull that ends here
+     * still starts the game, on the saves already on the device.
+     */
+    private fun signInLost(failed: CloudAccount, t: Throwable) {
+        if (!CloudAccount.isSignInLost(t)) return
+        // Only if it is still the account that failed: a sign-in made in the
+        // meantime is not the one that expired.
+        if (account != failed) return
+        CloudAccount.signOut(this, failed)
+        account = null
+        refreshLoginUi()
+        if (isFinishing || isDestroyed) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.sign_in_expired_title, failed.label))
+            .setMessage(getString(R.string.sign_in_expired_message, failed.label))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     private enum class ConflictChoice { KEEP_LOCAL, KEEP_REMOTE, CANCEL }
 
     /**
@@ -907,7 +932,7 @@ class LauncherActivity : Activity() {
                         .putExtra(SetupActivity.EXTRA_RESET, true),
                 )
                 finish()
-            )
+            }
             .setNegativeButton("Not now", null)
             .show()
     }
