@@ -1,38 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="launcher_app_name">Silksong SteamSync</string>
   <string name="launcher_title">Silksong</string>
   <string name="launcher_status_idle">Ready.</string>
   <string name="launcher_status_starting">Starting game…</string>
   <string name="launcher_status_error">Couldn\'t start the game: %1$s</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="action_signed_into">Signed into %1$s</string>
   <string name="action_log_in">Log in</string>
   <string name="action_log_in_as">Steam · Log out</string>
   <string name="action_pull_saves">↓  Download saves</string>
   <string name="action_pull_saves_busy">Download saves</string>
   <string name="action_push_saves">↑  Upload saves</string>
   <string name="action_push_saves_busy">Upload saves</string>
+    <string name="sign_in_pick_title">Sign in to</string>
+    <string name="sign_out_title">Sign out of %1$s?</string>
+    <string name="sign_out_message">Cloud saves stop syncing until you sign in again. The saves on this device are kept.</string>
+    <string name="sign_out_confirm">Sign out</string>
+    <string name="sign_in_expired_title">%1$s sign-in has expired</string>
+    <string name="sign_in_expired_message">%1$s no longer accepts the sign-in saved on this device, so cloud saves could not sync. You have been signed out; sign in again to keep syncing. The saves on this device are kept.</string>
   <string name="action_settings">Settings</string>
   <string name="action_logs">View logs</string>
+    <string name="action_mods">Mods</string>
   <string name="action_launch">Launch game</string>
   <string name="settings_title">Game &amp; launcher settings</string>
+    <string name="settings_auto_launch">Launch game when the app opens</string>
+    <string name="settings_auto_launch_subtitle">Skip this menu and start the game straight away. Cloud saves are still downloaded first if that is on.</string>
   <string name="settings_auto_pull">Download saves before playing</string>
   <string name="settings_auto_pull_subtitle">Copy newer Steam saves to this device before launch. Conflicts ask which copy to keep. Requires Steam sign-in.</string>
   <string name="settings_auto_push">Upload saves after playing</string>
   <string name="settings_auto_push_subtitle">Send device saves to Steam when you return to the launcher. Force-closing the app does not trigger an upload.</string>
   <string name="settings_perf_overlay">Show in-game perf overlay</string>
   <string name="settings_perf_overlay_subtitle">Top-right overlay with FPS, CPU and GPU load, RAM, and battery level and drain.</string>
+    <string-array name="settings_perf_overlay_modes">
+        <item>Off</item>
+        <item>Minimal</item>
+        <item>Detailed</item>
+    </string-array>
   <string name="settings_skip_intro">Skip intro on startup</string>
   <string name="settings_skip_intro_subtitle">Skip the studio logos and opening quote and go straight to the main menu.</string>
   <string name="settings_clear_build">Reset and re-port</string>
   <string name="settings_clear_build_subtitle">Delete the ported game and every setting, then build it again. Your saves and your Steam sign-in are kept.</string>
   <string name="settings_clear_build_title">Reset and re-port?</string>
   <string name="settings_clear_build_message">This deletes the ported game and puts every setting — here and in the game — back to its default. It is then built again from the files already on this device, which takes 20–30 minutes.\n\nYou will be asked where the game\'s files are again. They are not deleted, so pointing at the same folder is all it takes.\n\nYour saves are not touched, the game is not downloaded again, and you stay signed in to Steam.</string>
+    <string name="settings_clear_build_remove_files">Also delete the game files\n(tick this when updating Silksong)</string>
   <string name="settings_clear_build_confirm">Reset and re-port</string>
   <string name="settings_clear_build_working">Resetting…</string>
   <string name="settings_clear_build_failed">Could not reset: %1$s</string>
+    <string name="settings_clear_cache">Clear build cache</string>
+    <string name="settings_clear_cache_title">Clear build cache?</string>
+    <string name="settings_clear_cache_message">Deletes the porting tools (Unity, the C++ compiler and the Android sysroot) and the compiled C++ cache.\n\nThe game stays installed and playable. The next time you port or rebuild, the tools are downloaded again (about 1.4 GB) and everything is compiled from scratch, so it will be a bit slower.</string>
+    <string name="settings_clear_cache_confirm">Clear cache</string>
+    <string name="settings_clear_cache_working">Clearing…</string>
+    <string name="settings_clear_cache_done">Freed %1$d MB.</string>
+    <string name="settings_clear_cache_failed">Could not clear the cache: %1$s</string>
   <string name="settings_cancel">Cancel</string>
   <string name="settings_back">Back</string>
   <string name="settings_dual_screen">Dual screen</string>
   <string name="settings_dual_screen_subtitle">Show the inventory, map, tasks, journal and crest on a second screen, with touch. Only does anything on a device that has two screens, such as the Ayn Thor.</string>
+    <string name="settings_show_top_hud">Show health HUD on top screen</string>
+    <string name="settings_show_top_hud_subtitle">In dual-screen mode, also show health, silk and equipped tools on the main screen.</string>
+    <string name="settings_wide_aspect">Unlock aspect ratio</string>
+    <string name="settings_wide_aspect_subtitle">Remove the black bars on screens that are not 16:9. Some scenes may look odd.</string>
+    <string name="settings_direct_present">Direct present</string>
+    <string name="settings_direct_present_subtitle">Lower input latency, especially at 60 Hz. Turn off if you see graphical glitches.</string>
   <string name="login_title">Sign in to Steam</string>
   <string name="login_subtitle">Scan with the Steam mobile app · Settings → Mobile Authenticator → QR Code</string>
   <string name="login_password_hint">Or sign in with your account name and password.</string>
