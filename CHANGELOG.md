@@ -2,6 +2,17 @@
 
 All Android achievement-fork revisions are tracked separately from the upstream SilksongAndroid version.
 
+## 2.5.0-achievements.1
+
+Rebases the achievement fork onto upstream v2.5.0 (`jakobkhansen/SilksongAndroid` `b15d4a3`) on `feature/upstream-2.5.0`.
+
+- Merges upstream v2.5.0, which since v2.4.0 adds GOG game-file and cloud-save support, keeps the game files in app storage, adds the "Change game files" flow, builds with the Unity engine the game files were made with, and fixes dual-screen crest behavior, controller/input handling, and the builder and native build paths.
+- Resolves all 15 file conflicts with the upstream architecture as the base and re-applies the fork's adaptations as grafts: Steam sign-in (QR and password) with ownership verification, Steam Cloud saves and Save History, achievement sync, viewer, and reconciliation, dual-screen map/inventory/crest views, pre-launch resolution and FPS options, launch readiness, local save backups, and the in-app Credits & licenses screens.
+- `ResolutionConfigurator` keeps the fork's pre-launch resolution and FPS options on top of upstream's window-based resolution handling; upstream no longer applies a one-time 720p default, and "Keep game setting" falls back to the window's own size.
+- The fork's package ID `com.hollowknacksilksong.steamsync`, the `Silksong SteamSync` app label, `APP_REVISION`-based APK naming, the aapt2 assertion, the Gradle fork substitution, and the in-app `CREDITS.md`/`NOTICE.md` screens are unchanged.
+- The README merges both documents: upstream v2.5.0's setup, updating, freeing-space, mod-support, and legal sections plus the fork's Steam, achievement, and UI sections.
+
+Verification state: the merge is complete at the tree level. No APK has been built from it yet, and no device testing on the AYN Thor Max has been done for this revision.
 ## 1.0.3-achievements.22
 
 Cleans up the portrait launcher dashboard based on device UI testing without replacing or generating game artwork.
