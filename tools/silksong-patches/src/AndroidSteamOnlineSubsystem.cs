@@ -342,6 +342,15 @@ namespace SilksongPatches
             platform.PushAchievementUnlock(achievementId);
         }
 
+        // v2.5.0 added the per-achievement counterpart of ResetAchievements().
+        // Keep it consistent with CanResetAchievements above and the plural
+        // override below: never expose a destructive Steam-account operation.
+        public override void ResetAchievement(string achievementId)
+        {
+            Debug.LogWarning(Tag + "ResetAchievement(" + achievementId +
+                ") ignored; Android Steam synchronization is unlock-only");
+        }
+
         public override void ResetAchievements()
         {
             // Do not expose a local/debug reset as a destructive Steam-account
