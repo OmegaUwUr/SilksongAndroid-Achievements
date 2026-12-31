@@ -557,9 +557,18 @@ class AchievementService : Service() {
             LauncherLog.log("StoreStats: no pending achievement changes")
             return@synchronized true
         }
-        val statsHandler = steamUserStats ?: return@synchronized false
-        val user = steamUser ?: return@synchronized false
-        val steamId = user.steamID ?: return@synchronized false
+        val statsHandler = steamUserStats ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUserStats handler is null")
+            return@synchronized false
+        }
+        val user = steamUser ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUser handle is null")
+            return@synchronized false
+        }
+        val steamId = user.steamID ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUser has no steamID (not logged on?)")
+            return@synchronized false
+        }
 
         for (attempt in 1..2) {
             try {
