@@ -282,14 +282,14 @@ public static class ResolutionConfigurator
             int requested = SilksongPatches.Settings.GetInt("launch_resolution", -1);
             if (requested == 0 || requested == 540 || requested == 720 || requested == 900 || requested == 1080 || requested == 1440)
             {
-                int winLong, winShort;
-                if (ResolutionMenuOptions.TryWindow(out winLong, out winShort))
+                int launchLong, launchShort;
+                if (ResolutionMenuOptions.TryWindow(out launchLong, out launchShort))
                 {
-                    int shortSide = requested == 0 ? winShort : Mathf.Min(requested, winShort);
-                    int longSide = ResolutionMenuOptions.WidthFor(winLong, winShort, shortSide);
-                    Screen.SetResolution(longSide, shortSide, true);
-                    ResolutionChoice.Remember(shortSide);
-                    Debug.Log($"[ResolutionConfigurator] launcher selection: {longSide}x{shortSide}");
+                    int pickShort = requested == 0 ? launchShort : Mathf.Min(requested, launchShort);
+                    int pickLong = ResolutionMenuOptions.WidthFor(launchLong, launchShort, pickShort);
+                    Screen.SetResolution(pickLong, pickShort, true);
+                    ResolutionChoice.Remember(pickShort);
+                    Debug.Log($"[ResolutionConfigurator] launcher selection: {pickLong}x{pickShort}");
                     return;
                 }
                 Debug.LogWarning("[ResolutionConfigurator] window geometry unavailable; retaining game resolution");
