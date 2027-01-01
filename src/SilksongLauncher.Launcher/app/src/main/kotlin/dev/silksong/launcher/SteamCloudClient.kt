@@ -9,6 +9,7 @@
 
 package dev.silksong.launcher
 
+import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientBeginFileUpload_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientCommitFileUpload_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientFileDownload_Request
@@ -161,11 +162,18 @@ class SteamCloudClient(session: SteamSession) {
         val beginResp = cloud.clientBeginFileUpload(beginReq)
             .toFuture().get(30, TimeUnit.SECONDS)
             ?: throw RuntimeException("clientBeginFileUpload returned no response")
+        // DuplicateRequest: Steam already stores these exact bytes (the
+        // game rewrites shared.dat unchanged on every launch). Nothing to
+        // upload, and no lease was taken, so there is nothing to commit.
+        if (beginResp.result == EResult.DuplicateRequest) return
+        if (beginResp.result != EResult.OK)
+            throw RuntimeException("clientBeginFileUpload for $cloudPath returned ${beginResp.result}")
         val begin = beginResp.body
             ?: throw RuntimeException("clientBeginFileUpload response missing body")
 
         var allBlocksOk = false
         var commitFailure: Throwable? = null
+        var committed = false
         val octetStream = "application/octet-stream".toMediaType()
         try {
             for (block in begin.blockRequestsList) {
@@ -203,18 +211,21 @@ class SteamCloudClient(session: SteamSession) {
                 .setTransferSucceeded(allBlocksOk)
                 .build()
             try {
-                cloud.clientCommitFileUpload(commitReq).toFuture().get(30, TimeUnit.SECONDS)
+                val commitResp = cloud.clientCommitFileUpload(commitReq).toFuture().get(30, TimeUnit.SECONDS)
+                committed = commitResp != null && commitResp.result == EResult.OK &&
+                    // No blocks means Steam already holds these bytes; it
+                    // has nothing new to commit then.
+                    (commitResp.body?.fileCommitted == true || begin.blockRequestsCount == 0)
+                if (allBlocksOk && !committed)
+                    LauncherLog.log("Cloud commit rejected for $cloudPath: ${commitResp?.result}")
             } catch (t: Throwable) {
                 commitFailure = t
                 LauncherLog.log("Cloud commit failed for $cloudPath: ${t.message}")
             }
         }
 
-        if (!allBlocksOk)
-            throw RuntimeException("Cloud upload failed for $cloudPath")
-        commitFailure?.let {
-            throw RuntimeException("Cloud commit failed for $cloudPath", it)
-        }
+        if (!allBlocksOk || !committed)
+            throw RuntimeException("Cloud upload failed for $cloudPath", commitFailure)
     }
 
     /**
@@ -223,8 +234,7 @@ class SteamCloudClient(session: SteamSession) {
      * Earlier builds deleted remote files that were absent locally. That is not
      * safe for Silksong: version-stamped userN_<version>.dat files and rotating
      * .bak files are useful restore points even after the local game has pruned
-     * them. Keep the API surface so existing CloudSync code does not need a
-     * risky large rewrite, but deliberately make deletion a no-op.
+     * them, and [SaveHistory] offers them. So this is deliberately a no-op.
      */
     fun deleteFile(appId: Int, cloudPath: String) {
         LauncherLog.log("Cloud preserve: keeping remote-only save file instead of deleting ${cloudPath.substringAfterLast('/')}")

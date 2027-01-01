@@ -59,11 +59,37 @@ object PlayerImage {
     private const val GRAPHICS_APIS = "21"
 
     /**
-     * The version the stock engine reports. The depot is stamped with an
-     * internal branch build of the same numeric version, which the engine will
-     * not load, so every serialized file is normalised to this.
+     * The version the engine reports. The game's files may be stamped with
+     * another -- an internal branch build of the same numeric version, which
+     * the engine will not load, or an older release than the engine it is
+     * built with -- so every serialized file is normalised to this.
      */
-    private val UNITY_VERSION get() = UnityFetcher.UNITY_VERSION
+    private fun unityVersion(depot: File): String = UnityFetcher.engineVersionFor(depot)
+        ?: throw IOException("could not read which Unity version the game in $depot was made with")
+
+    /**
+     * A player's serialized files come numbered -- one levelN per scene in
+     * the build list, one sharedassetsN.assets per scene with assets of its
+     * own -- and how many there are is the game's to decide. This game has
+     * level0 and sharedassets0.assets today; a version that adds a scene to
+     * the build list adds a pair, and naming them here would drop the new
+     * ones from the image without a word.
+     */
+    internal val LEVEL = Regex("""level\d+""")
+    internal val SHARED_ASSETS = Regex("""sharedassets\d+\.assets""")
+
+    /** The names in [data] matching [pattern], in numeric order. */
+    internal fun numbered(data: File, pattern: Regex): List<String> =
+        data.list().orEmpty().filter { pattern.matches(it) }
+            .sortedWith(compareBy({ it.length }, { it }))
+
+    /**
+     * Data the serialized files stream from rather than contain: textures and
+     * meshes in .resS, audio in .resource, each named after the file that
+     * reads it. All of them, for the same reason as [numbered].
+     */
+    internal fun streamedData(data: File): List<String> =
+        data.list().orEmpty().filter { it.endsWith(".resS") || it.endsWith(".resource") }.sorted()
 
     /**
      * Where the assembled image goes.
@@ -136,7 +162,7 @@ object PlayerImage {
         val metadata = File(Il2cppConverter.dataDir(root), "Metadata/global-metadata.dat")
         val ggm = depotData(depot)?.let { File(it, "globalgamemanagers") }
         return buildString {
-            append(UNITY_VERSION).append('\n')
+            append(UnityFetcher.engineVersionFor(depot).orEmpty()).append('\n')
             append(GRAPHICS_APIS).append('\n')
             append(metadata.length()).append('/').append(metadata.lastModified()).append('\n')
             append(ggm?.length() ?: 0).append('/').append(ggm?.lastModified() ?: 0).append('\n')
@@ -158,6 +184,11 @@ object PlayerImage {
 
     fun markCurrent(root: File, depot: File) {
         imageStampFile(root).writeText(imageStamp(root, depot))
+    }
+
+    /** Makes the next build assemble the player image again, from new game files. */
+    fun invalidateImage(root: File) {
+        imageStampFile(root).delete()
     }
 
     private fun contentStampFile(root: File) = File(root, "content.stamp")
@@ -218,6 +249,7 @@ object PlayerImage {
     ): Flow<Progress> = channelFlow {
         val data = depotData(depot)
             ?: throw IOException("no *_Data directory with globalgamemanagers under $depot")
+        val unityVersion = unityVersion(depot)
         val converted = Il2cppConverter.dataDir(root)
         if (!File(converted, "Metadata/global-metadata.dat").isFile) {
             throw IOException("the conversion has not run: no global-metadata.dat")
@@ -235,11 +267,11 @@ object PlayerImage {
         File(img, "Managed/Metadata").mkdirs()
         File(img, "Managed/Resources").mkdirs()
 
-        // The three top-level .assets files carry the game's shaders, and each
+        // The top-level .assets files carry the game's shaders, and each
         // shader holds a slice per graphics API. Reducing them to the Vulkan
         // slice and retargeting happens in one pass, straight from the depot,
         // so the depot is the only input this step has.
-        val shaderFiles = listOf("globalgamemanagers.assets", "resources.assets", "sharedassets0.assets")
+        val shaderFiles = listOf("globalgamemanagers.assets", "resources.assets") + numbered(data, SHARED_ASSETS)
         for ((n, name) in shaderFiles.withIndex()) {
             coroutineContext.ensureActive()
             val src = File(data, name)
@@ -250,10 +282,9 @@ object PlayerImage {
 
         send(Progress("Assembling the player image", -1f, "copying"))
         for (name in listOf(
-            "globalgamemanagers", "level0", "boot.config", "RuntimeInitializeOnLoads.json",
+            "globalgamemanagers", "boot.config", "RuntimeInitializeOnLoads.json",
             "ScriptingAssemblies.json", "app.info",
-            "globalgamemanagers.assets.resS", "resources.assets.resS",
-        )) {
+        ) + numbered(data, LEVEL) + streamedData(data)) {
             val f = File(data, name)
             if (f.isFile) f.copyTo(File(img, name), overwrite = true)
         }
@@ -273,17 +304,16 @@ object PlayerImage {
 
         send(Progress("Normalising the player image", -1f, "version and platform"))
         for (name in listOf(
-            "globalgamemanagers", "level0", "globalgamemanagers.assets",
-            "resources.assets", "sharedassets0.assets",
-        )) {
+            "globalgamemanagers", "globalgamemanagers.assets", "resources.assets",
+        ) + numbered(data, LEVEL) + numbered(data, SHARED_ASSETS)) {
             val f = File(img, name)
             if (!f.isFile) continue
             coroutineContext.ensureActive()
-            run(surgery, context, listOf("set-unity-version", f.absolutePath, UNITY_VERSION))
+            run(surgery, context, listOf("set-unity-version", f.absolutePath, unityVersion))
             retargetToAndroid(f)
         }
         File(img, "Resources/unity_builtin_extra").takeIf { it.isFile }?.let {
-            run(surgery, context, listOf("set-unity-version", it.absolutePath, UNITY_VERSION))
+            run(surgery, context, listOf("set-unity-version", it.absolutePath, unityVersion))
             retargetToAndroid(it)
         }
 
@@ -291,7 +321,7 @@ object PlayerImage {
         // the editor-only PlayerSettings table.
         val ggm = File(img, "globalgamemanagers")
         run(surgery, context, listOf("set-graphics-apis", ggm.absolutePath, GRAPHICS_APIS))
-        run(surgery, context, listOf("set-build-version", ggm.absolutePath, UNITY_VERSION))
+        run(surgery, context, listOf("set-build-version", ggm.absolutePath, unityVersion))
 
         setScriptingBackend(File(img, "boot.config"))
         registerPatches(img, root)
@@ -499,14 +529,6 @@ object PlayerImage {
 
         // What has actually been rewritten, counted off the tree.
         //
-        // The reader below was meant to be this, and cannot be: retarget-tree
-        // prints nothing this side of the runtime -- the per-group line in the
-        // log came back empty on a Retroid Pocket Flip 2, after a run that
-        // rewrote all 2068 bundles perfectly well. Whatever it says goes
-        // nowhere we can see, and with one group holding the whole tree the
-        // bar could then only move once, at the end. It read 0% for seven
-        // minutes of a working retarget.
-        //
         // The files answer without being asked. A bundle rewritten after this
         // started has an mtime to prove it, and that is true whatever the tool
         // does or does not print. Both paths report through [publish], so the
@@ -545,10 +567,7 @@ object PlayerImage {
                 if (count == 0) continue
                 val before = finished
                 // What retarget-tree is documented to print: "  N / M  (Ts)"
-                // every hundred bundles, which exec folds in with stdout. It
-                // has never been seen to arrive; the count above is what
-                // actually moves the bar, and this is kept only because it
-                // costs nothing and would be the better answer if it came.
+                // every hundred bundles, which exec folds in with stdout.
                 val r = run(surgery, context, listOf("retarget-tree", group.absolutePath, group.absolutePath)) { line ->
                     PROGRESS.find(line)?.let { m ->
                         val n = m.groupValues[1].toIntOrNull() ?: return@let
@@ -743,6 +762,8 @@ object PlayerImage {
         if (!depot.isDirectory) return "that folder does not exist yet"
         val entries = depot.listFiles().orEmpty().sortedBy { it.name }
         if (entries.isEmpty()) return "that folder is empty"
+        if (DepotFetcher.isInterrupted(depot)) return "the download from Steam into it did not finish"
+        if (GogInstaller.isUnfinished(depot)) return "unpacking the GOG installer into it did not finish"
 
         // Before anything about what is missing: this folder holds a complete
         // and correct copy of the game, and naming what is absent from it
@@ -774,6 +795,8 @@ object PlayerImage {
     fun depotProblemSummary(depot: File): String = when {
         !depot.isDirectory -> "that folder does not exist yet"
         depot.listFiles().orEmpty().isEmpty() -> "that folder is empty"
+        DepotFetcher.isInterrupted(depot) -> "the download from Steam into it did not finish"
+        GogInstaller.isUnfinished(depot) -> "unpacking the GOG installer into it did not finish"
         foreignBuild(depot) != null -> "that is the ${foreignBuild(depot)?.label} build, not the Linux one"
         partialDataDir(depot) != null -> "a data folder is there, but the copy did not finish"
         else -> "no game data in it"
@@ -835,12 +858,22 @@ object PlayerImage {
      * -- because this runs again on every rebuild.
      */
     private fun registerPatches(img: File, root: File) {
-        val assembly = PackageCompiler.patchAssembly(root)
-        if (!assembly.isFile) {
-            LauncherLog.log("no patches to register")
+        // Everything managed that the depot did not ship: the port's own
+        // patches, the BepInEx shims, and whatever the weaver staged out of
+        // the mods folder. An assembly missing from this list is compiled into
+        // libil2cpp.so and then never loaded, which looks exactly like a mod
+        // that does nothing.
+        val staged = Il2cppConverter.asmDir(root)
+        val names = buildList {
+            add(PackageCompiler.patchAssembly(root).name)
+            for (shim in PackageCompiler.shimAssemblies(root)) add(shim.name)
+            for (plugin in Mods.stagedAssemblies(root)) add("$plugin.dll")
+        }.distinct().filter { File(staged, it).isFile }
+
+        if (names.isEmpty()) {
+            LauncherLog.log("no assemblies of ours to register")
             return
         }
-        val name = assembly.name
 
         // ScriptingAssemblies.json: parallel arrays of names and types, and
         // they have to stay the same length. 16 is what the depot's own
@@ -848,51 +881,75 @@ object PlayerImage {
         val listFile = File(img, "ScriptingAssemblies.json")
         if (listFile.isFile) {
             val json = org.json.JSONObject(listFile.readText())
-            val names = json.getJSONArray("names")
-            val already = (0 until names.length()).any { names.getString(it) == name }
-            if (!already) {
-                names.put(name)
+            val list = json.getJSONArray("names")
+            var added = 0
+            for (name in names) {
+                val already = (0 until list.length()).any { list.getString(it) == name }
+                if (already) continue
+                list.put(name)
                 json.optJSONArray("types")?.put(16)
+                added++
+            }
+            if (added > 0) {
                 listFile.writeText(json.toString())
-                LauncherLog.log("registered $name in ScriptingAssemblies.json")
+                LauncherLog.log("registered $added assembly/assemblies in ScriptingAssemblies.json")
             }
         }
 
         // RuntimeInitializeOnLoads.json: one row per entry point.
-        val entryPoints = PackageCompiler.entryPoints(root) ?: return
         val loadsFile = File(img, "RuntimeInitializeOnLoads.json")
         if (!loadsFile.isFile) return
         val loads = org.json.JSONObject(loadsFile.readText())
         val rows = loads.getJSONArray("root")
-        val wanted = org.json.JSONObject(entryPoints).getJSONArray("entryPoints")
+
         var addedCount = 0
-        for (i in 0 until wanted.length()) {
-            val e = wanted.getJSONObject(i)
-            val className = e.getString("className")
-            val methodName = e.getString("methodName")
+
+        fun register(assemblyName: String, nameSpace: String, className: String, methodName: String, loadTypes: Int) {
             val exists = (0 until rows.length()).any {
                 val r = rows.getJSONObject(it)
-                r.optString("assemblyName") == "SilksongPatches" &&
+                r.optString("assemblyName") == assemblyName &&
                     r.optString("className") == className &&
                     r.optString("methodName") == methodName
             }
-            if (exists) continue
+            if (exists) return
             rows.put(
                 org.json.JSONObject()
-                    .put("assemblyName", "SilksongPatches")
+                    .put("assemblyName", assemblyName)
                     // The ported patches sit in the global namespace, as the
                     // game's own classes do; only the newer ones are scoped.
-                    .put("nameSpace", e.optString("nameSpace", ""))
+                    .put("nameSpace", nameSpace)
                     .put("className", className)
                     .put("methodName", methodName)
-                    .put("loadTypes", e.getInt("loadTypes"))
+                    .put("loadTypes", loadTypes)
                     .put("isUnityClass", false),
             )
             addedCount++
         }
+
+        PackageCompiler.entryPoints(root)?.let { text ->
+            val entries = org.json.JSONObject(text).getJSONArray("entryPoints")
+            for (i in 0 until entries.length()) {
+                val e = entries.getJSONObject(i)
+                register(
+                    "SilksongPatches",
+                    e.optString("nameSpace", ""),
+                    e.getString("className"),
+                    e.getString("methodName"),
+                    e.getInt("loadTypes"),
+                )
+            }
+        }
+
+        // The chainloader. Registered only when there is a BepInEx to call
+        // into, and after assemblies are loaded (2) because it finds plugins
+        // by reflecting over them.
+        if (names.contains("BepInEx.dll")) {
+            register("BepInEx", "BepInEx.Bootstrap", "Chainloader", "Start", 2)
+        }
+
         if (addedCount > 0) {
             loadsFile.writeText(loads.toString())
-            LauncherLog.log("registered $addedCount patch entry point(s)")
+            LauncherLog.log("registered $addedCount entry point(s)")
         }
     }
 
@@ -944,13 +1001,18 @@ object PlayerImage {
     ): Toolchain.Result {
         val r = tryRun(surgery, context, args, onLine)
         if (!r.ok) {
-            throw IOException(
-                "bundle-surgery ${args.firstOrNull()} failed: " +
-                    (r.output.trim().lines().lastOrNull() ?: "exit ${r.code}").take(300),
-            )
+            val command = args.firstOrNull()
+            val said = r.output.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            for (line in said.takeLast(FAILURE_TAIL_LINES)) LauncherLog.log("bundle-surgery $command: $line")
+            val why = said.firstOrNull { it.startsWith("✗") }?.removePrefix("✗")?.trim()
+                ?: said.lastOrNull()
+                ?: "it printed nothing"
+            throw IOException("bundle-surgery $command failed with exit ${r.code}: ${why.take(300)}")
         }
         return r
     }
+
+    private const val FAILURE_TAIL_LINES = 12
 
     private suspend fun tryRun(
         surgery: File,

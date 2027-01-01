@@ -1,6 +1,5 @@
 package dev.silksong.launcher
 
-import android.app.Activity
 import android.content.Context
 import android.util.AttributeSet
 import android.widget.Button
@@ -14,7 +13,7 @@ class SaveHistoryButton @JvmOverloads constructor(
     init {
         isAllCaps = false
         setOnClickListener {
-            val activity = context as? Activity ?: return@setOnClickListener
+            val activity = context as? LauncherActivity ?: return@setOnClickListener
             SaveHistoryDialog.show(activity)
         }
     }

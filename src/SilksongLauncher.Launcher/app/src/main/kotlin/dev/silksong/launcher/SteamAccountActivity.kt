@@ -160,7 +160,7 @@ class SteamAccountActivity : Activity() {
         val account = data?.getStringExtra(LoginActivity.EXTRA_ACCOUNT)
         val token = data?.getStringExtra(LoginActivity.EXTRA_TOKEN)
         if (account.isNullOrEmpty() || token.isNullOrEmpty()) return
-        TokenStore(this).write(TokenStore.Credentials(account, token))
+        CloudAccount.signedInToSteam(this, TokenStore.Credentials(account, token))
         AchievementService.refreshVisibility(this)
         render()
     }

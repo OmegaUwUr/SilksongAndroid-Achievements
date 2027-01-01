@@ -46,6 +46,8 @@ tools/depot-to-apk/dev.env
 # would mean two copies of the same file with nothing keeping them in step --
 # and a stale one has already shipped in an APK once, which cost an afternoon.
 src/SilksongLauncher.Launcher/app/src/main/assets/ondevice/
+# The same, for what the About screen shows.
+src/SilksongLauncher.Launcher/app/src/main/assets/credits/
 
 # Caches the release workflow bind-mounts into the build container: Unity's
 # Android player module, NuGet packages, and the keystore it materialises from

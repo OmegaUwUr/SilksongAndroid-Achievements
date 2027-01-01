@@ -2,6 +2,28 @@
 
 All Android achievement-fork revisions are tracked separately from the upstream SilksongAndroid version.
 
+## 2.5.0-achievements.1
+
+Brings the fork from upstream SilksongAndroid 1.0.3 to 2.5.0, keeping the Steam achievement and SteamSync features.
+
+From upstream:
+
+- Support for the game's DLC update. The Unity engine is chosen from the game files, so the version before it can still be built.
+- GOG sign-in, download, Linux installer and cloud saves. One account at a time.
+- BepInEx 5 mods (beta), with a Mods card on the dashboard.
+- The game files are copied into the app's own storage, and a finished port no longer needs the originals.
+- New settings: launch the game when the app opens, minimal or detailed performance overlay, health HUD on the top screen, wider aspect ratios, direct present, and clearing the build cache.
+- The dual-screen interface, input, save and build fixes made since 1.0.3.
+
+Changed in the fork to fit:
+
+- `AndroidSteamOnlineSubsystem` implements the two achievement-reset members the DLC update made compulsory. Without them the patches do not compile against the new game. They ignore the request: synchronization stays unlock-only. `PackageCompiler.gameDefines` leaves them out for a game that does not have them.
+- Playing takes a signed-in account that owns the game: Steam, with achievements, or GOG, without. Changing account stops the achievement service, so one account's unlocks cannot reach another's.
+- Achievements work with any usable copy of the game files, not only one downloaded through this app's Steam sign-in.
+- The launcher's resolution choice goes through the same stored choice as the game's own video options, so upstream's resolution guard keeps it instead of undoing it. The one-time 720p default is gone, as it is upstream.
+- Playing a save restored from Save History makes the same build and player-class checks as Play.
+- The APK's manifest declares the achievement service itself, rather than being patched during the container build.
+
 ## 1.0.3-achievements.22
 
 Cleans up the portrait launcher dashboard based on device UI testing without replacing or generating game artwork.

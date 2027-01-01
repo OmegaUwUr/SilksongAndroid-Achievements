@@ -91,18 +91,107 @@ object Il2cppConverter {
      */
     private const val DEFAULT_SOURCES = 1148
 
+    /**
+     * Proof that a conversion ran all the way to the end.
+     *
+     * [isPresent] used to ask only whether global-metadata.dat and some .cpp
+     * existed, and a conversion killed near the end satisfies both -- the
+     * metadata lands before the last of eleven hundred sources do. So an
+     * interrupted run was inherited by the next build as finished work: the
+     * conversion was skipped, the compile took whatever partial tree was on
+     * disk, and the link accepted it because it allows undefined symbols. The
+     * result was a libil2cpp.so nine megabytes short of the real one, twelve
+     * minutes later, which the engine reported at launch as
+     *
+     *   dlopen failed: library "libil2cpp.so" not found
+     *
+     * -- naming neither the file it did find nor anything that happened here.
+     *
+     * That is not a rare shape. The conversion is three and a half minutes of
+     * a memory-hungry .NET process, and a device that reclaims the app during
+     * it drops the user back on a launcher with a Play button, because the
+     * build screen has already finished itself and only the launcher is
+     * restored. The recovery that worked was "Reset build", which is a thing
+     * somebody has to know to do.
+     *
+     * Written last and deleted first, so it never outlives the output it
+     * describes. Same reasoning as SetupActivity's .built marker and
+     * NativeBuild's .stamp, one layer down.
+     */
+    private fun doneMarker(root: File) = File(root, "cpp.done")
+
+    /**
+     * What a finished conversion looks like, as a string.
+     *
+     * The source count and the metadata's size rather than a bare "yes":
+     * those also notice a tree that has been pruned, or a metadata file
+     * replaced, since the run that wrote this.
+     */
+    private fun completionSignature(root: File): String =
+        "${cppDir(root).list()?.size ?: 0}:${metadata(root).length()}"
+
+    private fun markComplete(root: File) {
+        // Failing to write it costs a conversion that did not need to happen.
+        // Failing to notice it is missing costs a build that cannot run.
+        BuildInstallation.writeAtomic(doneMarker(root), completionSignature(root))
+    }
+
+    /**
+     * Whether the conversion on disk is one that finished.
+     *
+     * A build made before this marker existed does not carry one and converts
+     * again, once. That costs about four minutes -- the compile that follows
+     * is incremental and re-generated C++ is byte-identical, so almost
+     * nothing is rebuilt -- and it is the direction to be wrong in.
+     */
+    fun isComplete(root: File): Boolean =
+        runCatching { doneMarker(root).readText().trim() }.getOrNull() ==
+            completionSignature(root)
+
     fun isPresent(root: File): Boolean =
-        metadata(root).length() > 0 &&
+        isComplete(root) &&
+            metadata(root).length() > 0 &&
             cppDir(root).listFiles()?.any { it.name.endsWith(".cpp") } == true
+
+    /** Makes the next build convert again: the game's own assemblies have been replaced. */
+    fun invalidate(root: File) {
+        doneMarker(root).delete()
+    }
+
+    /**
+     * Deletes the generated C++ once a build has finished with it, and
+     * returns roughly how much that freed.
+     *
+     * It is ~1.4 GB, and nothing reads it after the compile: every conversion
+     * deletes and regenerates the whole tree, and the compile's own cache is
+     * the objects under obj/, keyed by each source's content hash. All that
+     * keeping it bought was skipping the conversion on a rebuild whose inputs
+     * had not changed, so the cost of this is that such a rebuild converts
+     * again, about four minutes. The marker goes first, so a deletion that is
+     * interrupted can never leave a partial tree that passes for a finished
+     * conversion.
+     */
+    fun dropSources(root: File): Long {
+        invalidate(root)
+        val dir = cppDir(root)
+        val bytes = sourcesBytes(root)
+        dir.deleteRecursively()
+        return bytes
+    }
+
+    /** How much the generated C++ takes up: what [dropSources] would free. */
+    fun sourcesBytes(root: File): Long =
+        cppDir(root).walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     /**
      * Whether the conversion is older than what it was made from.
      *
-     * Only our own assemblies are checked, because only they change without
-     * anything else changing: the depot is fixed and the Input System is
-     * rebuilt from a pinned version, but the port's own code is edited between
-     * builds. Without this a changed patch compiles happily, is copied into
-     * the assembly set, and is then skipped by a conversion that thinks it has
+     * Only our own assemblies and the mods folder are checked, because only
+     * they change without anything else changing: the depot is fixed and the
+     * Input System is rebuilt from a pinned version, but the port's own code
+     * is edited between builds and a plugin can be dropped in at any time.
+     * Without this a changed patch compiles happily, is copied into the
+     * assembly set, and is then skipped by a conversion that thinks it has
      * nothing to do -- so the player keeps running the previous version and
      * nothing says otherwise.
      *
@@ -114,8 +203,14 @@ object Il2cppConverter {
      * build. An assembly of ours that is missing from the staged set counts as
      * stale for the same reason: that is exactly what an upgrade looks like.
      */
-    fun isStale(root: File): Boolean {
-        val ours = listOf(PackageCompiler.patchAssembly(root), PackageCompiler.ioAssembly(root))
+    fun isStale(
+        root: File,
+        mods: File? = null,
+        assets: android.content.res.AssetManager? = null,
+    ): Boolean {
+        if (mods != null && Mods.isConversionStale(mods, root, assets)) return true
+        val ours = listOf(PackageCompiler.patchAssembly(root), PackageCompiler.ioAssembly(root)) +
+            PackageCompiler.shimAssemblies(root)
         for (built in ours) {
             if (!built.isFile) continue
             val staged = File(asmDir(root), built.name)
@@ -158,7 +253,14 @@ object Il2cppConverter {
 
     // ── the run ────────────────────────────────────────────────────────────
 
-    fun convert(unity: File, depot: File, context: android.content.Context, root: File): Flow<Progress> = channelFlow {
+    fun convert(
+        unity: File,
+        depot: File,
+        context: android.content.Context,
+        root: File,
+        mods: File? = null,
+        assets: android.content.res.AssetManager? = null,
+    ): Flow<Progress> = channelFlow {
         val bcl = bclDir(unity)
         val engine = engineManagedDir(unity)
         val deploy = deployDir(unity)
@@ -175,11 +277,51 @@ object Il2cppConverter {
         if (!engine.isDirectory) throw IOException("the Android player's Managed folder is missing: $engine")
         if (!File(deploy, "il2cpp.dll").isFile) throw IOException("il2cpp.dll is missing: $deploy")
 
+        if (doneMarker(root).exists() && !doneMarker(root).delete()) {
+            throw IOException("Could not invalidate the previous conversion")
+        }
+        val modSnapshot = mods?.let { Mods.snapshot(it, assets) }
+        var modReport = emptyList<Mods.Plugin>()
         send(Progress("Preparing the converter", -1f, "assemblies"))
-        val assemblies = stageAssemblies(bcl, engine, managed, PackageCompiler.outputDir(root), asmDir(root))
+        var assemblies = stageAssemblies(bcl, engine, managed, PackageCompiler.outputDir(root), asmDir(root))
         LauncherLog.log("il2cpp input: ${assemblies.size} assemblies")
 
         redirectSaveCalls(context, root)
+
+        // The port's own weaves, before the user's and regardless of whether
+        // there are any: these ship with the build, so the empty mods folder
+        // that skips everything below still gets them.
+        if (assets != null) {
+            send(Progress("Patching the game", -1f, "built-in weaves"))
+            Mods.weaveBuiltin(context, root, asmDir(root), assets) { line ->
+                trySend(Progress("Patching the game", -1f, line.take(80)))
+            }
+        }
+
+        // The chainloader, run here rather than at game startup: this is the
+        // last moment the game exists as IL, so it is the only moment a
+        // Harmony patch can be applied. Plugins are woven into the staged set
+        // and then converted along with everything else, which is why the
+        // assembly list is taken again afterwards -- a plugin il2cpp is not
+        // handed is a plugin that is not in the game.
+        //
+        // Every plugin present is woven, not only the enabled ones. Which are
+        // on is decided at startup by the gate each weave is wrapped in, so a
+        // toggle costs nothing and only adding or removing a file is a
+        // rebuild. See Mods.gates.
+        if (mods != null && assets != null) {
+            if (modSnapshot != null && modSnapshot.files.isNotEmpty()) {
+                send(Progress("Weaving mods", -1f, "${modSnapshot.files.size} plugin(s)"))
+            }
+            modReport = Mods.weave(context, root, mods, asmDir(root), assets) { line ->
+                trySend(Progress("Weaving mods", -1f, line.take(80)))
+            }
+            if (modReport.isNotEmpty()) {
+                assemblies = asmDir(root).listFiles().orEmpty()
+                    .filter { it.name.endsWith(".dll") }.sortedBy { it.name }
+                LauncherLog.log("il2cpp input after weaving: ${assemblies.size} assemblies")
+            }
+        }
 
         prepareTool(deploy)
 
@@ -211,6 +353,12 @@ object Il2cppConverter {
             // Any previous attempt is cleared: il2cpp is not asked to reconcile
             // a half-written tree, and a stale .cpp left behind by an
             // interrupted run would be compiled into the result.
+            //
+            // The marker goes first, and on its own line, so that a run killed
+            // anywhere below here leaves output that says outright it is
+            // unfinished rather than output the next build mistakes for work
+            // it does not have to do.
+            doneMarker(root).delete()
             cppDir(root).deleteRecursively()
             dataDir(root).deleteRecursively()
             cppDir(root).mkdirs()
@@ -291,7 +439,11 @@ object Il2cppConverter {
                         "try again -- ${MonoRuntime.memory(context)}.",
                 )
             }
+            // Warnings skipped: il2cpp's output now reaches this, and its
+            // warnings name methods and types, any of which can contain
+            // "Exception" without being the reason the run failed.
             val why = result.output.lineSequence()
+                .filterNot { it.trimStart().startsWith("Warning:") }
                 .firstOrNull { it.contains("rror", true) || it.contains("xception", true) }
                 ?.trim()?.take(300)
                 ?: lastWords(log)
@@ -304,6 +456,16 @@ object Il2cppConverter {
         val cpp = cppDir(root).listFiles()?.count { it.name.endsWith(".cpp") } ?: 0
         val c = cppDir(root).listFiles()?.count { it.name.endsWith(".c") } ?: 0
         rememberSources(root)
+        if (mods != null && modSnapshot != null) {
+            if (Mods.stamp(mods, assets) != modSnapshot.fingerprint) {
+                throw IOException("The mods folder changed during conversion. Rebuild again to use the new files.")
+            }
+            Mods.markConverted(root, modSnapshot, modReport)
+        }
+        // Only now, and only after every check above: this is what the next
+        // build reads as permission to skip the four minutes it took to get
+        // here, so it has to mean the run reached this line.
+        markComplete(root)
         LauncherLog.log(
             "il2cpp: ${seconds}s, $cpp cpp + $c c, metadata ${metadata(root).length()} bytes",
         )

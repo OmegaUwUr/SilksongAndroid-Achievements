@@ -22,6 +22,9 @@ import kotlinx.coroutines.withContext
 /**
  * Strict pre-launch gate shared by normal Play and isolated Save History Play.
  *
+ * Playing takes a signed-in account that owns the game: Steam, checked by the
+ * achievement service on every launch, or GOG, checked when it signs in.
+ *
  * The game process is never started while a signed-in achievement service is
  * still authenticating or loading its Steam schema. LauncherActivity and
  * AchievementService deliberately share the :launcher process, so readiness is
@@ -42,13 +45,13 @@ object LaunchReadiness {
      */
     suspend fun prepare(
         activity: Activity,
-        credentials: TokenStore.Credentials?,
+        account: CloudAccount?,
         settings: SettingsStore,
         syncCloud: Boolean,
         syncSaves: suspend () -> Boolean,
         manualAchievementCheck: Boolean = false,
     ): Prepared? {
-        if (credentials == null) {
+        if (account == null) {
             android.app.AlertDialog.Builder(activity)
                 .setTitle(R.string.ownership_required_title)
                 .setMessage(R.string.ownership_sign_in)
@@ -82,7 +85,7 @@ object LaunchReadiness {
             }
 
             if (syncCloud) {
-                screen.stage(34, "Checking Steam Cloud saves", "Making sure the latest save is ready")
+                screen.stage(34, "Checking ${account.label} cloud saves", "Making sure the latest save is ready")
                 if (!syncSaves()) {
                     screen.fail("The save check did not finish. Resolve the save or connection issue and try again.")
                     LauncherLog.log("Launch readiness failed: pre-launch save synchronization did not complete")
@@ -92,7 +95,9 @@ object LaunchReadiness {
                 screen.stage(34, "Preparing save data", "Keeping the selected local save unchanged")
             }
 
-            if (credentials != null) {
+            // Achievements live on Steam, so only a Steam account has them to
+            // wait for. A GOG owner plays without, as on the desktop build.
+            if (account is CloudAccount.Steam) {
                 screen.stage(58, "Connecting to Steam", "Loading achievement data")
                 try {
                     AchievementService.start(activity)
@@ -114,7 +119,7 @@ object LaunchReadiness {
                 }
                 LauncherLog.log("Launch readiness: Steam achievement service is READY and IPC is listening")
             } else {
-                screen.stage(58, "Preparing offline play", "Steam synchronization is not signed in")
+                screen.stage(58, "Preparing the game", "Signed in to ${account.label}: no Steam achievements")
             }
 
             screen.stage(82, "Preparing game data", "Applying settings and checking local saves")

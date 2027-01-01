@@ -30,7 +30,7 @@ object CloudStatus {
         return if (p.getString("state", "") == "failed") p.getBoolean("upload", false) else null
     }
     fun label(context: Context): String {
-        val account = TokenStore(context).read()?.accountName ?: return context.getString(R.string.achievements_sign_in_required)
+        val account = CloudAccount.current(context)?.statusKey ?: return context.getString(R.string.ui_cloud_signed_out)
         val p = prefs(context, account)
         if (busy[accountKey(account)] == true) return context.getString(R.string.ui_cloud_working)
         return when (p.getString("state", "")) {

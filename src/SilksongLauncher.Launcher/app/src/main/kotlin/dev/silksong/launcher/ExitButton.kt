@@ -38,7 +38,7 @@ class ExitButton @JvmOverloads constructor(
         if (cloudBusy) {
             AlertDialog.Builder(activity)
                 .setTitle("Cloud sync is still running")
-                .setMessage("Wait for the current Steam Cloud operation to finish before exiting so no save transfer is interrupted.")
+                .setMessage("Wait for the current cloud operation to finish before exiting so no save transfer is interrupted.")
                 .setPositiveButton("OK", null)
                 .show()
             return

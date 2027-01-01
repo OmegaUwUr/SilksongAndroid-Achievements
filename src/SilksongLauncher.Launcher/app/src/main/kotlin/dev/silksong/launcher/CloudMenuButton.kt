@@ -29,11 +29,11 @@ class CloudMenuButton @JvmOverloads constructor(
         }
 
         LauncherLog.log("Cloud menu: opened")
-        val credentials = TokenStore(activity).read()
-        if (credentials == null) {
+        val account = CloudAccount.current(activity)
+        if (account == null) {
             AlertDialog.Builder(activity)
-                .setTitle("Steam sign-in required")
-                .setMessage("Sign in to Steam first to manage synchronized saves and save history.")
+                .setTitle("Sign-in required")
+                .setMessage("Sign in to Steam or GOG first to manage synchronized saves.")
                 .setPositiveButton("OK", null)
                 .show()
             return
@@ -43,39 +43,34 @@ class CloudMenuButton @JvmOverloads constructor(
         val push = activity.findViewById<Button>(R.id.btn_push)
         if (!pull.isEnabled && !push.isEnabled) {
             AlertDialog.Builder(activity)
-                .setTitle("Steam Cloud is busy")
+                .setTitle("Cloud sync is busy")
                 .setMessage("Wait for the current cloud operation to finish before starting another one.")
                 .setPositiveButton("OK", null)
                 .show()
             return
         }
 
-        val retryUpload = CloudStatus.retryUpload(activity, credentials.accountName)
-        val choices = mutableListOf(
-            activity.getString(R.string.ui_cloud_download),
-            activity.getString(R.string.ui_cloud_upload),
-            activity.getString(R.string.ui_save_history),
-        )
-        if (retryUpload != null) choices.add(activity.getString(R.string.achievements_retry))
+        val retryUpload = CloudStatus.retryUpload(activity, account.statusKey)
         fun confirm(upload: Boolean) {
             AlertDialog.Builder(activity)
                 .setTitle(if (upload) R.string.ui_cloud_upload else R.string.ui_cloud_download)
-                .setMessage(if (upload) R.string.ui_cloud_upload_explain else R.string.ui_cloud_download_explain)
+                .setMessage(activity.getString(
+                    if (upload) R.string.ui_cloud_upload_explain else R.string.ui_cloud_download_explain, account.label))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.ui_continue) { _, _ ->
                     if (upload) push.performClick() else pull.performClick()
                 }.show()
         }
+        val choices = mutableListOf<Pair<Int, () -> Unit>>(
+            R.string.ui_cloud_download to { confirm(false) },
+            R.string.ui_cloud_upload to { confirm(true) },
+        )
+        // Steam keeps old versions of a save; GOG's cloud storage does not.
+        if (account is CloudAccount.Steam && activity is LauncherActivity) choices.add(R.string.ui_save_history to { SaveHistoryDialog.show(activity) })
+        if (retryUpload != null) choices.add(R.string.achievements_retry to { confirm(retryUpload) })
         AlertDialog.Builder(activity)
             .setTitle(CloudStatus.label(activity))
-            .setItems(choices.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> confirm(false)
-                    1 -> confirm(true)
-                    2 -> SaveHistoryDialog.show(activity)
-                    3 -> confirm(retryUpload == true)
-                }
-            }
+            .setItems(choices.map { activity.getString(it.first) }.toTypedArray()) { _, which -> choices[which].second() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
 

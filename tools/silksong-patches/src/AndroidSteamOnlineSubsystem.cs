@@ -334,6 +334,22 @@ namespace SilksongPatches
             platform.PushAchievementUnlock(achievementId);
         }
 
+#if GAME_CAN_RESET_ACHIEVEMENTS
+        // Abstract in the game since its DLC update and absent before it, so
+        // whoever compiles this has looked first: see PackageCompiler.gameDefines.
+        // False, like the game's other stores that cannot take an unlock back.
+        public override bool CanResetAchievements
+        {
+            get { return false; }
+        }
+
+        public override void ResetAchievement(string achievementId)
+        {
+            Debug.LogWarning(Tag + "ResetAchievement(" + achievementId +
+                ") ignored; Android Steam synchronization is unlock-only");
+        }
+#endif
+
         public override void ResetAchievements()
         {
             // Do not expose a local/debug reset as a destructive Steam-account
@@ -365,6 +381,9 @@ namespace SilksongPatches
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         public static void Bootstrap()
         {
+            // No Steam session, no Steam subsystem: the game then keeps its
+            // achievements locally, as it does with no store at all.
+            if (!Settings.GetBool("steam_achievements", true)) return;
             if (bootstrapped) return;
             bootstrapped = true;
 
