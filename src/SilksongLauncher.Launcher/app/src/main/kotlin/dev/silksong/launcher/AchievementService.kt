@@ -111,6 +111,21 @@ class AchievementService : Service() {
         }
 
         /**
+         * Drops the Steam session because the account it belongs to has been
+         * signed out, leaving the launcher running.
+         *
+         * Not [stopSafely], which ends the whole :launcher process: this is
+         * also reached from the middle of setup. A session left behind would
+         * go on answering the game, and the next account's achievements would
+         * be written to the one that signed out.
+         */
+        fun stopForAccountChange(context: Context) {
+            if (!active) return
+            LauncherLog.log("Achievements: stopping, the Steam account was signed out")
+            context.stopService(Intent(context, AchievementService::class.java))
+        }
+
+        /**
          * Requests an orderly stop without starting the service if it is not
          * already running. The live service receives this app-local broadcast,
          * flushes any pending Steam achievement write, tears down JavaSteam and
@@ -290,11 +305,14 @@ class AchievementService : Service() {
             SteamOwnership.requireOwned(session)
             LauncherLog.log("Steam verified a valid Silksong license")
 
-            val depot = DepotLocation.resolve(this)
-            if (depot == null || !DepotFetcher.isPresent(depot)) {
-                throw IllegalStateException("game was not installed through the launcher Steam depot path")
+            // Any usable copy of the game, not only one this app downloaded:
+            // files supplied by hand carry no download marker. Whether the
+            // account may play is the licence check above, not where the files
+            // came from.
+            if (DepotLocation.resolve(this) == null) {
+                throw IllegalStateException("the game's files are not on this device")
             }
-            LauncherLog.log("Achievements: launcher Steam depot verified")
+            LauncherLog.log("Achievements: game files found")
 
             val user = session.steamClient.getHandler(SteamUser::class.java)
                 ?: throw IllegalStateException("JavaSteam SteamUser handler unavailable")

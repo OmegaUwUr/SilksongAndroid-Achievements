@@ -40,6 +40,12 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <activity
+            android:name="dev.silksong.launcher.GogLoginActivity"
+            android:exported="false"
+            android:process=":launcher"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
+        <activity
             android:name="dev.silksong.launcher.SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
@@ -53,6 +59,19 @@
             android:process=":launcher"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <activity
+            android:name="dev.silksong.launcher.ModsActivity"
+            android:exported="false"
+            android:process=":launcher"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <!--
+          The two builder processes. See MonoService: the .NET runtime needs a
+          process of its own, cannot be started twice in one, and a run
+          therefore ends by killing the process it ran in. There are two so
+          that the next run never asks for a process whose predecessor is
+          still being reaped, which the activity manager will not do and
+          cannot be talked out of.
+        -->
         <service
             android:name="dev.silksong.launcher.MonoService"
             android:exported="false"

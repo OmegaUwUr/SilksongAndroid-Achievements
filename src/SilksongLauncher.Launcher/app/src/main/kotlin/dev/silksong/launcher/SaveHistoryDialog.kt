@@ -1,8 +1,6 @@
 package dev.silksong.launcher
 
-import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,9 +19,7 @@ import kotlinx.coroutines.launch
 
 /** Full Steam historical-save browser hosted inside LauncherActivity. */
 object SaveHistoryDialog {
-    private const val UNITY_ACTIVITY_CLASS = "dev.silksong.shell.GameActivity"
-
-    fun show(activity: Activity) {
+    fun show(activity: LauncherActivity) {
         val credentials = TokenStore(activity).read()
         if (credentials == null) {
             AlertDialog.Builder(activity)
@@ -103,35 +99,12 @@ object SaveHistoryDialog {
 
         fun launchRestored() {
             setHistoryButtonsEnabled(false)
-            scope.launch {
-                val prepared = LaunchReadiness.prepare(
-                    activity = activity,
-                    credentials = credentials,
-                    settings = SettingsStore(activity),
-                    // Historical sessions intentionally bypass normal Cloud
-                    // pull/push so the restored snapshot is not replaced.
-                    syncCloud = false,
-                    syncSaves = { true },
-                )
-
-                if (prepared == null) {
-                    setHistoryButtonsEnabled(true)
-                    return@launch
-                }
-
-                try {
-                    prepared.screen.stage(100, "Starting Silksong", "Opening the restored save")
-                    LauncherLog.log("Save history: launching isolated restored-save session after readiness gate")
-                    activity.startActivity(Intent().apply {
-                        setClassName(activity.packageName, UNITY_ACTIVITY_CLASS)
-                    })
-                    prepared.screen.dismiss()
-                    dialog.dismiss()
-                } catch (t: Throwable) {
-                    LauncherLog.log("Save history: restored-save launch failed", t)
-                    prepared.screen.fail("Android could not start the restored save: ${t.message ?: t.javaClass.simpleName}")
-                    setHistoryButtonsEnabled(true)
-                }
+            // Through the launcher's own launch path, for its build and
+            // player-class checks. A restored session intentionally bypasses
+            // normal Cloud pull/push so the snapshot is not replaced.
+            LauncherLog.log("Save history: launching isolated restored-save session")
+            activity.launchRestoredSave(credentials) { started ->
+                if (started) dialog.dismiss() else setHistoryButtonsEnabled(true)
             }
         }
 

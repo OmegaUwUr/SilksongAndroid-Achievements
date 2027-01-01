@@ -30,14 +30,21 @@
     { "nameSpace": "SilksongPatches", "className": "AndroidSteamSubsystemInstaller", "methodName": "Bootstrap", "loadTypes": 0 },
 
     { "className": "ResolutionConfigurator", "methodName": "Apply", "loadTypes": 1 },
+    { "className": "AspectGate", "methodName": "Apply", "loadTypes": 1 },
     { "className": "IntroSkipper", "methodName": "Boot", "loadTypes": 0 },
     { "className": "PerfOverlay", "methodName": "Bootstrap", "loadTypes": 2 },
     { "className": "DualScreenV2", "methodName": "Bootstrap", "loadTypes": 0 },
     { "className": "InventoryTouchInput", "methodName": "Bootstrap", "loadTypes": 0 },
 
-    { "className": "AnimatorRebindFix", "methodName": "Bootstrap", "loadTypes": 2 },
-    { "className": "WormAnimatorFix", "methodName": "Bootstrap", "loadTypes": 2 },
     { "className": "ShaderWarmup", "methodName": "Bootstrap", "loadTypes": 0 },
-    { "className": "ProfilerTopMarkers", "methodName": "Bootstrap", "loadTypes": 2 }
+    { "className": "ProfilerTopMarkers", "methodName": "Bootstrap", "loadTypes": 2 },
+    { "className": "TrapProbe", "methodName": "Bootstrap", "loadTypes": 2 },
+    { "className": "AndroidRumble", "methodName": "Bootstrap", "loadTypes": 0 },
+    { "className": "GamepadCommandAlias", "methodName": "Bootstrap", "loadTypes": 0 },
+    { "className": "TapLatch", "methodName": "Bootstrap", "loadTypes": 1 },
+    { "className": "TriggerClick", "methodName": "Bootstrap", "loadTypes": 1 },
+    { "className": "PadEventOrder", "methodName": "Bootstrap", "loadTypes": 1 },
+    { "className": "InputProbe", "methodName": "Bootstrap", "loadTypes": 0 },
+    { "className": "FrameDeadlineHint", "methodName": "Bootstrap", "loadTypes": 0 }
   ]
 }

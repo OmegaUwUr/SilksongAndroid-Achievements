@@ -31,8 +31,8 @@ public class DualScreenV2 : MonoBehaviour
     DsInput _input;
     DsTestCard _card;
     bool _paused;
+    bool _bringingUp;
     int _displayCount;
-    float _nextFence;
     float _nextFontRetry;
     bool _fontReady;
 
@@ -56,7 +56,6 @@ public class DualScreenV2 : MonoBehaviour
     IEnumerator Start()
     {
         Instance = this;
-        DsTouch.Enabled = false;      // nothing is filtered until the panel is actually live
 
         // Watch for displays coming and going BEFORE trying to use one, and
         // keep watching whether or not there is one now.
@@ -79,99 +78,94 @@ public class DualScreenV2 : MonoBehaviour
     /// </summary>
     IEnumerator Bringup()
     {
-        if (_screen != null && _screen.Ready) yield break;
-
-        var screen = _screen ?? new DsPresentation(transform);
-        yield return screen.Bringup();
-
-        if (!screen.Ready)
+        if (_paused || _bringingUp || (_screen != null && _screen.Ready)) yield break;
+        _bringingUp = true;
+        try
         {
-            // No second display, or it would not activate. Do nothing at all
-            // rather than half of something -- and stay resident, because a
-            // panel may still turn up.
-            Debug.Log("[DualScreen] no second display; dormant");
-            yield break;
-        }
+            if (_screen == null) _screen = new DsPresentation(transform);
+            int oldWidth = _screen.Width, oldHeight = _screen.Height;
+            yield return _screen.Bringup(() => !_paused);
 
-        _screen = screen;
-
-        // The test card is the M1 rig: corner markers, a sweeping bar and a
-        // touch crosshair, which is how "the surface covers the panel" and
-        // "input is separated" were verified. Kept one flag away, because it is
-        // the fastest way to tell a rendering problem from a content problem.
-        if (_shell == null && _card == null)
-        {
-            if (DsConfig.Bool("testcard", false))
+            if (!_screen.Ready)
             {
-                _card = new DsTestCard(_screen.Root, _screen.Width, _screen.Height);
+                Debug.Log("[DualScreen] no usable second display; dormant");
+                yield break;
             }
-            else
+
+            bool resized = oldWidth != _screen.Width || oldHeight != _screen.Height;
+            if (_shell == null && _card == null)
             {
-                _input = new DsInput();
-                BuildShell();
+                if (DsConfig.Bool("testcard", false))
+                    _card = new DsTestCard(_screen.Root, _screen.Width, _screen.Height);
+                else
+                {
+                    _input = new DsInput();
+                    BuildShell();
+                }
             }
+            else if (resized)
+            {
+                if (_card != null)
+                {
+                    ClearRoot();
+                    _card = new DsTestCard(_screen.Root, _screen.Width, _screen.Height);
+                }
+                else RebuildShell();
+            }
+
+            SetActive(!_paused);
+            Debug.Log("[DualScreen] ready");
         }
-
-        // Only now does input need separating, and only now is it safe to take
-        // touches away from the game.
-        DsTouch.Enabled = true;
-        DsTouch.InstallFence(gameObject);
-
-        Debug.Log("[DualScreen] ready");
+        finally { _bringingUp = false; }
     }
 
     void BuildShell()
     {
-        _shell = new DsShell(_screen.Root, _screen.Width, _screen.Height);
+        _shell = new DsShell(_screen.Root);
         RegisterScreens(_shell);
         _shell.Finish(DsConfig.Str("screen", "map"));
+        _shell.SetVisible(_screen.Ready && !_paused);
     }
 
-    // One place, so the rebuild-on-font-found path cannot drift from startup.
-    //
-    // Map first, and the default. It is the screen you want while actually
-    // playing -- the others answer questions you ask at a bench -- so it is
-    // what the panel should be showing when you have not asked for anything.
-    //
-    // It was originally last, on the reasoning that the one screen with a
-    // render rig behind it should fail on a tab you had to choose rather than
-    // the one you land on. That was the right call while the rig was unproven;
-    // it now works, and the shell disables a screen that throws without taking
-    // the others down, so the risk it was hedging against costs a tab rather
-    // than the panel.
+    // Native icon order; the preferred screen remains Map.
     static void RegisterScreens(DsShell shell)
     {
-        shell.Register(new DsMapScreen());
-        shell.Register(new DsInventoryScreen());
-        shell.Register(new DsLoadoutScreen());
-        shell.Register(new DsTasksScreen());
-        shell.Register(new DsJournalScreen());
+        shell.Register(new DsInventoryScreen(), InventoryPaneList.PaneTypes.Inv);
+        shell.Register(new DsLoadoutScreen(), InventoryPaneList.PaneTypes.Tools);
+        shell.Register(new DsTasksScreen(), InventoryPaneList.PaneTypes.Quests);
+        shell.Register(new DsJournalScreen(), InventoryPaneList.PaneTypes.Journal);
+        shell.Register(new DsMapScreen(), InventoryPaneList.PaneTypes.Map);
     }
 
     void Update()
     {
-        if (_screen == null || !_screen.Ready) return;
+        if (_paused || _screen == null || !_screen.Ready) return;
+        if (!DsTouch.Ready)
+        {
+            SetActive(false);
+            StartCoroutine(Reacquire());
+            return;
+        }
 
         // The game creates cameras for cutscenes and bosses, and hard-assigns
         // culling masks in places, so our layer is swept off everything else
         // continuously rather than once. Rate-limited inside.
         _screen.SweepCameras();
 
-        // Event systems are rebuilt with scenes, so the fence has to keep being
-        // re-applied. InstallFence's fast path is a static read plus a
-        // comparison, but the rate limit keeps even that off the hot path.
-        if (Time.unscaledTime >= _nextFence)
-        {
-            _nextFence = Time.unscaledTime + 0.25f;
-            DsTouch.InstallFence(gameObject);
-        }
-
         float dt = Time.unscaledDeltaTime;
 
         if (_card != null) { _card.Tick(); return; }
         if (_shell == null) return;
 
+        if (_shell.LayoutChanged)
+        {
+            if (_input != null) { _input.Cancel(); DispatchGestures(); }
+            RebuildShell();
+        }
+
         DsProbe.MaybeRun();
+        DsProbe.MaybeDumpSprites();
+        DsProbe.MaybeDumpFonts();
 
         // The game's fonts are not loaded when we start, so text would build
         // blank. Retry until they appear, then rebuild the shell once with them.
@@ -190,11 +184,10 @@ public class DualScreenV2 : MonoBehaviour
         if (_input != null)
         {
             _input.Poll();
-            var gestures = _input.Gestures;
-            for (int i = 0; i < gestures.Count; i++) _shell.OnGesture(gestures[i]);
+            DispatchGestures();
         }
 
-        // Outside a save, the panel shows the game's title instead of the tabs.
+        // Outside a save, the panel shows the title card instead of the tabs.
         //
         // The grace applies only to LEAVING gameplay. DsGameData.InGame goes
         // false for a few frames during any scene load -- there is no hero
@@ -223,11 +216,25 @@ public class DualScreenV2 : MonoBehaviour
     void RebuildShell()
     {
         string keep = _shell != null ? _shell.ActiveId : null;
-        var root = _screen.Root;
-        for (int i = root.childCount - 1; i >= 0; i--) Destroy(root.GetChild(i).gameObject);
-        _shell = new DsShell(root, _screen.Width, _screen.Height);
+        ClearRoot();
+        _shell = new DsShell(_screen.Root);
         RegisterScreens(_shell);
         _shell.Finish(keep ?? DsConfig.Str("screen", "map"));
+        _shell.SetVisible(_screen.Ready && !_paused);
+    }
+
+    void ClearRoot()
+    {
+        if (_shell != null) { _shell.Dispose(); _shell = null; }
+        var root = _screen.Root;
+        for (int i = root.childCount - 1; i >= 0; i--) Destroy(root.GetChild(i).gameObject);
+    }
+
+    void DispatchGestures()
+    {
+        if (_input == null || _shell == null) return;
+        var gestures = _input.Gestures;
+        for (int i = 0; i < gestures.Count; i++) _shell.OnGesture(gestures[i]);
     }
 
     // The panel is driven by touch alone, deliberately. The shoulder buttons
@@ -242,7 +249,7 @@ public class DualScreenV2 : MonoBehaviour
     void OnDisplaysUpdated()
     {
         int now = Display.displays.Length;
-        if (now == _displayCount) return;
+        if (now == _displayCount && _screen != null && _screen.Ready) return;
         Debug.Log("[DualScreen] displays changed: " + _displayCount + " -> " + now);
         _displayCount = now;
 
@@ -265,15 +272,21 @@ public class DualScreenV2 : MonoBehaviour
         // Re-activating is the same asynchronous business as the first time, so
         // it gets the same settling period before anything is drawn.
         yield return Bringup();
-        if (_screen != null && _screen.Ready) SetActive(true);
     }
 
     void SetActive(bool on)
     {
-        if (_screen != null) _screen.SetVisible(on);
-        DsTouch.Enabled = on;
-        if (!on) DsTouch.RemoveFence();
-        else DsTouch.InstallFence(gameObject);
+        if (!on && _input != null)
+        {
+            _input.Cancel();
+            DispatchGestures();
+        }
+        if (_shell != null) _shell.SetVisible(on);
+        if (_screen != null)
+        {
+            if (on) _screen.SetVisible(true);
+            else _screen.Suspend();
+        }
     }
 
     // A live panel over the launcher, or over whatever the user switched to,
@@ -281,8 +294,8 @@ public class DualScreenV2 : MonoBehaviour
     void OnApplicationPause(bool paused)
     {
         _paused = paused;
-        if (_screen == null || !_screen.Ready) return;
-        SetActive(!paused);
+        if (paused) SetActive(false);
+        else if (Instance == this) StartCoroutine(Reacquire());
     }
 
     void OnApplicationQuit() { Shutdown(); }
@@ -293,9 +306,8 @@ public class DualScreenV2 : MonoBehaviour
         if (Instance != this) return;
         Instance = null;
         try { Display.onDisplaysUpdated -= OnDisplaysUpdated; } catch { }
-        // Give the game its input back before anything else, so a teardown can
-        // never leave the player unable to press a menu.
-        DsTouch.RemoveFence();
+        DsTouch.Stop();
+        if (_shell != null) { _shell.Dispose(); _shell = null; }
         if (_screen != null) { _screen.Destroy(); _screen = null; }
         _card = null;
     }

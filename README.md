@@ -1,35 +1,47 @@
 # Hollow Knight: Silksong — SteamSync for Android
 
 An Android launcher and on-device porting toolkit for **Hollow Knight: Silksong**,
-with Steam sign-in, game downloads, Cloud saves, achievement synchronization,
-and single-screen or dual-screen play. The launcher prepares a native ARM64
+with Steam or GOG sign-in, game downloads, cloud saves, Steam achievement
+synchronization, mod support, and single-screen or dual-screen play. The launcher prepares a native ARM64
 Unity player from your own Linux game files; it is not game streaming and does
 not require the desktop Steam client to run on Android.
 
 This is a community project based on **jakobkhansen's SilksongAndroid**, with
-additional SteamSync and achievement features. It is not an official Team Cherry
+additional SteamSync and achievement features. It currently follows upstream
+**2.5.0**, including support for the game's DLC update. It is not an official Team Cherry
 or Valve release.
 
+<p align="center">
+  <img src="docs/icon.png" alt="Silksong Android app icon" width="180" />
+  <br />
+  <em>Thanks to Kaz Kirigiri for artwork and design sketches!</em>
+</p>
 
-<img width="2048" height="1536" alt="IMG_1639" src="https://github.com/user-attachments/assets/c9ddb25d-37a8-4e7e-877c-0f13eb13efed" />
+<p align="center">
+  <img width="676" height="751" alt="IMG_1698 (3)" src="https://github.com/user-attachments/assets/54d383c5-69fd-48d2-b201-54bbd94a2e43" />
+</p>
+
 
 ## Features
 
 ### Game setup and launcher
 
-- **On-device porting:** select an existing Linux depot or download it through
-  Steam. The launcher fetches the required Unity and Android-hosted tools,
+- **On-device porting:** select an existing Linux copy of the game, use GOG's Linux
+  installer, or download it through Steam or GOG. The launcher fetches the required Unity and Android-hosted tools,
   compiles the patches and game assemblies through IL2CPP/C++, and assembles
-  the native ARM64 player on the device.
+  the native ARM64 player on the device. The Unity engine is picked to match the
+  game files, so both the DLC update and the version before it can be built.
 - **Reusable build data:** downloaded tools and conversion/build outputs are
   cached. Source or app changes can require another conversion; cached inputs
-  reduce repeated work. The original game folder remains necessary for play.
+  reduce repeated work.
+- **Mod support (beta):** BepInEx 5 plugins, compiled into the game. See
+  [Mod support](#mod-support-beta).
 - **Launch preparation:** checks the installed content, prepares local saves,
   exports game settings, optionally downloads Cloud saves, and waits for the
-  signed-in achievement bridge before starting the game. Failures appear in a
+  achievement bridge (when signed in to Steam) before starting the game. Failures appear in a
   preparation screen instead of silently launching an unready session.
-- **Dashboard:** game artwork, Play, Steam account access, Cloud saves,
-  achievement preview, settings, About, and safe exit.
+- **Dashboard:** game artwork, Play, account access, cloud saves,
+  achievement preview, settings, mods, About, and safe exit.
 - **Diagnostics:** launcher and Steam bridge logs, diagnostic viewing/sharing,
   and an advanced build-reset action for troubleshooting.
 - **Safe exit:** requests a pending-achievement flush and clears Steam playing
@@ -41,10 +53,10 @@ or Valve release.
   and password with Steam Guard confirmation when required.
 - **Game download:** uses the signed-in account's access to Silksong's Linux
   depot. Supplying compatible game files manually is also supported.
-- **Steam Cloud:** manual download/upload, optional automatic download before
+- **Cloud saves:** Steam Cloud or GOG's, whichever account is signed in: manual download/upload, optional automatic download before
   play and upload on return to the launcher, and conflict choices when the
   destination has newer data. Both automatic options default to off.
-- **Save history:** browses the backup/version files Steam currently exposes,
+- **Save history (Steam):** browses the backup/version files Steam currently exposes,
   restores a selected slot, pairs historical shared achievement state where
   available, and backs up the current local save set before restoring.
 - **Real Steam achievement updates:** forwards achievements earned in the game
@@ -73,10 +85,12 @@ or Valve release.
 - **Controller/game input support** through the port's Android player and Input
   System integration, plus touch interaction with inventory and secondary views.
   This does not imply a complete on-screen touch gamepad.
-- **Settings:** automatic Cloud download/upload, skip startup logos/intro,
-  performance overlay, and enable/disable the secondary screen.
+- **Settings:** automatic cloud download/upload, launch the game when the app
+  opens, skip startup logos/intro, performance overlay (minimal or detailed),
+  the secondary screen, the health HUD on the top screen, wider aspect ratios, and
+  direct present.
 - **Port compatibility patches:** render-resolution configuration, shader warmup,
-  animator fixes, and save-file replacement compatibility. These are internal
+  and save-file replacement compatibility. These are internal
   port features, not all separate launcher settings.
 
 ### SteamSync UI improvements
@@ -103,7 +117,8 @@ adds the following launcher improvements:
 Settings → Display offers **Keep game setting**, **Native**, **540p**, **720p**,
 **900p**, **1080p**, and **1440p**. Presets use landscape render height, preserve
 the panel aspect ratio, and are capped at native resolution. Keep game setting
-preserves the saved choice, including the existing one-time 720p default.
+leaves it to the resolution last chosen, here or in the game's own video options;
+until one is chosen the game renders at the full size of its window.
 A chooser appears before launch; disable **Ask before each launch** to reuse the
 saved selection. Cancel aborts launch without saving the chooser changes. The
 in-game resolution menu remains usable.
@@ -149,13 +164,13 @@ unlocks are never undone by these switches.
   is cleared or the app is uninstalled; export a copy first. There is no automatic
   rollback or in-app local-ZIP restore in this update.
 
-## Getting started
+## Setup
 
 1. Download the latest APK from
    [this repository’s Releases](https://github.com/OmegaUwUr/SilksongAndroid-Achievements/releases)
    and install it.
 2. Supply your own game files. Either copy them across from your PC yourself,
-   or let the app fetch them for you by signing in to Steam.
+   or let the app fetch them for you by signing in to Steam or GOG.
 3. Press the button. The app fetches everything it needs and builds the game.
    The build takes 20–30 minutes on a Snapdragon 8 Gen 2, most of it the download and the compile.
 4. Play. Later launches reuse the prepared player, with content, save, and Steam
@@ -178,7 +193,8 @@ DepotDownloader -app 1030300 -depot 1030303 -username <your account> -password <
 ```
 
 Copy the whole `silksong` folder onto the device, as long as it is on
-the device's own storage. Then press **Choose folder** in the app and pick it.
+the device's own storage. Then press **Supply manually** in the app, choose the folder option and
+pick it.
 
 ```
 silksong/                          <-- pick THIS one
@@ -195,10 +211,98 @@ silksong/                          <-- pick THIS one
     └── ...
 ```
 
-**Wherever you put them, leave them there.** The game is several gigabytes of content that
-is never copied into the app: it is read from that folder every time you play, and every
-app update that rebuilds the game reads it too. Deleting or moving the folder stops the
-game from starting. The app leaves a `SILKSONG-DO-NOT-DELETE.txt` in there saying so.
+**The app copies the game files into its own storage** when you start porting, so you need
+about 8 GB of free space for that. Once porting is done the app no longer needs it, so you
+can delete it to get the space back.
+
+If you set the game up with an earlier version of the app that didn't copy (2.2.0 or
+earlier), it will copy the files on the next rebuild. After that you can delete that
+folder too.
+
+If you have GOG's Linux installer (`hollow_knight_silksong_<version>.sh`), you can supply that
+instead: put it on the device, press **Supply manually**, choose **The Linux installer from GOG**
+and pick the `.sh` file. Don't run or unpack the installer yourself; the app does that.
+
+## Updating the game
+
+When Silksong gets an update, port the new version:
+
+1. Open **Settings → Reset and re-port** and tick **Also delete the game files**.
+2. Download the game from Steam or GOG again, or choose a folder or GOG installer with the new
+   Linux files (see above), and press **Start porting**.
+
+Your saves and your Steam and GOG sign-ins are kept. The app's settings and the game's own settings
+are reset.
+
+## Freeing space
+
+Once the game is ported, **Settings → Clear build cache** deletes the porting tools (Unity, the
+C++ compiler and the Android sysroot, about 1.4 GB to download) and the compiled C++ cache. The game
+stays playable. The next port or rebuild downloads the tools again and compiles everything from
+scratch, so it takes longer.
+
+## Mod support (beta)
+
+BepInEx 5 plugins work, with one catch: since the games compiles to C++ code to get
+maximum performance, mods need to be compiled too, so installing or removing a mod means
+rebuilding. You can still enable/disable mods without rebuilding. 
+
+1. Open **Mods** from the launcher and press **Install a mod from a folder**.
+   Pick the folder the mod came in — the whole folder is copied in, so a mod
+   that is a plugin plus its own libraries and config needs no sorting out.
+2. Say yes when it offers to rebuild, or carry on and rebuild later.
+3. Config files appear in `mods/config` after the first launch.
+
+The Mods screen lists everything it found, marks each one **built** or **not built**, and
+says how many patches it applied and every one it could not. The rebuild is incremental,
+so installing a new mod should not take long.
+
+**What does not work**: transpilers, patch targets computed at runtime,
+`Reflection.Emit`, and loading a DLL discovered at runtime. There is no IL left
+by the time the game runs, so nothing can be patched then. The mods screen
+names every patch a plugin could not apply, before the build starts.
+Plugins with definite missing APIs or required dependencies are marked failed
+and left out, rather than breaking compilation for the other mods.
+
+### The configuration menu
+
+Mods that expose settings expect [BepInEx's Configuration
+Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager/releases) to be there to
+draw them. Install it the same way as any other mod.
+
+Open it with L3+R3. That binding lives in `mods/config/BepInEx.cfg` and because it is a
+BepInEx setting like any other, the menu lists it, under Advanced settings.
+
+### Tested mods
+
+Built and played on device. Links go to the page each was downloaded from.
+
+- [BepInEx 5 + Configuration Manager](https://www.nexusmods.com/hollowknightsilksong/mods/26) (only needed for configuration menu)
+- [AutoMap](https://www.nexusmods.com/hollowknightsilksong/mods/31)
+- [SaveScopedConfig](https://www.nexusmods.com/hollowknightsilksong/mods/1123) (required by AutoMap)
+- [Bonfire Teleport](https://www.nexusmods.com/hollowknightsilksong/mods/156) (use the normal in-game map to teleport)
+- [Stakes of Marika – Rebirth Anywhere](https://www.nexusmods.com/hollowknightsilksong/mods/46) (partial, no custom spawnpoint)
+- [Healthbar & Damage Show](https://www.nexusmods.com/hollowknightsilksong/mods/28)
+- [Completionist Map](https://www.nexusmods.com/hollowknightsilksong/mods/675)
+
+If a mod is not working for you, feel free to open an issue, but I cannot guarantee that
+all mods will be supported.
+
+## Cloud Saves
+
+Sign in to Steam or GOG from the launcher's account card and you get that account's cloud
+saves: Steam Cloud, or GOG's cloud saves (the ones GOG Galaxy syncs on Windows and macOS).
+Pull before you play, push when you're done, or let the launcher do both automatically (see
+settings). Save conflicts are handled, but back your saves up if you want to be certain nothing
+is lost.
+
+One account at a time: cloud saves sync with one place, so signing in to Steam signs you out of
+GOG and the other way round, including when you sign in to download the game. To switch, sign
+out and sign in to the other.
+
+Signing in to GOG happens on GOG's own login page, and only the login token GOG
+issues is kept, encrypted. Steam achievements, the achievement viewer and Save
+History need a Steam sign-in.
 
 ## How Steam is integrated
 
@@ -276,8 +380,8 @@ The achievement path has three layers:
 
 At initialization, the service fetches the signed-in player's Steam stats and
 achievement schema, maps achievement API names to their stat blocks/bits, and
-loads the existing unlock state. It also requires the launcher's validated Steam
-depot installation path. A signed-in launch waits for this service to become
+loads the existing unlock state. It also requires the game files to be on the
+device, wherever they came from. A launch signed in to Steam waits for this service to become
 ready; it does not silently continue with broken achievement synchronization.
 
 A new game-earned unlock is queued. Before submitting, the service fetches fresh
@@ -314,13 +418,14 @@ Steam overlay inside the Android game.
 
 ### Connection requirements
 
-Steam sign-in and ownership verification are required before play, including
-when the game files were supplied manually. Downloads, Cloud
-operations, live achievement retrieval/submission, and Steam presence require
-network access and a valid account session. With saved credentials present, the
-current launch gate requires a ready Steam achievement service; it does not
-provide an automatic offline fallback. Cached icons or display snapshots do not
-make those network features work offline.
+Playing requires a signed-in account that owns the game, including when the game
+files were supplied manually. Signed in to **Steam**, every launch verifies the
+license and waits for the achievement service, so it needs a network connection;
+there is no automatic offline fallback. Signed in to **GOG**, ownership is checked
+once, at sign-in, and the game then starts without a connection, with **no Steam
+achievements**. Downloads, cloud operations, live achievement
+retrieval/submission, and Steam presence always need network access. Cached icons
+or display snapshots do not make those features work offline.
 
 Implementation sources: [launcher Kotlin code](src/SilksongLauncher.Launcher/app/src/main/kotlin/dev/silksong/launcher/),
 [native Steam shim](src/SilksongLauncher.Launcher/app/src/main/cpp/steam/steam_api_shim.c),
@@ -353,7 +458,6 @@ The tooling is MIT-licensed; see [LICENSE](LICENSE). Third-party open-source
 components shipped in the APK are listed in [NOTICE.md](NOTICE.md), which also
 records what the APK deliberately does *not* contain.
 
-
 ## Building from source
 
 You don't need Unity or any game files to build the APK:
@@ -361,6 +465,7 @@ You don't need Unity or any game files to build the APK:
 ```bash
 make player     # once: fetch Unity's Android player module (~642 MB)
 make surgery    # once: build bundle-surgery
+make weaver     # once: build mod-weaver
 make dev        # rebuild, repackage, install
 ```
 
@@ -372,14 +477,14 @@ for the full development loop.
 
 Settings use separate cards for Display & performance, Cloud saves & backups,
 Gameplay, and Steam achievements. A live summary shows the selected resolution
-and FPS. Save directions are explained as Steam → device and device → Steam.
+and FPS. Save directions are explained as cloud → device and device → cloud.
 Backup export and manual achievement recovery are directly accessible; detailed
 repair switches and troubleshooting tools expand separately. Switches include
 short explanations and explicit On/Off labels. Back sits at the top of the scrolling content, without a fixed toolbar strip.
 
 ### Steam account and visibility
 
-The dashboard Steam button opens an account page. The dashboard and account page
+Signed in to Steam, the dashboard account card opens an account page. The dashboard and account page
 show the public Steam persona name, cached per account and refreshed from Steam;
 the private sign-in identifier is never used as a display-name fallback. Select Disconnected (appear
 offline), Invisible, or Online. These are persona visibility states, not network
@@ -397,7 +502,7 @@ QR and password sign-in now request a Steam app ownership ticket for Silksong
 (App ID 1030300) before accepting the login. The authenticated achievement service
 also verifies the license before becoming ready for launch, covering saved logins.
 Manual file selection does not bypass the launch requirement: Play prompts for
-Steam sign-in if needed. A successful ticket response for the correct App ID with
+sign-in if needed. A GOG account is checked for the game when it signs in instead. A successful ticket response for the correct App ID with
 non-empty ticket data is required; local files or a public Steam profile are not
 used as proof. This verifies Steam-authorized license access, not purchase receipts.
 

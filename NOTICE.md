@@ -17,6 +17,11 @@ Stated first because it is the point of the whole design:
   their own device, with their own account.
 * **No Unity binaries.** `libunity.so`, `libmain.so` and `libil2cpp.so` are
   fetched or built on the device.
+* **No mods, and no BepInEx.** The `BepInEx` and `0Harmony` assemblies a plugin
+  references are this project's own shims (`tools/bepinex-shim`, MIT), not
+  BepInEx's — the real ones assume a runtime loader that does not exist here.
+  Plugins are files the user downloaded and put in the mods folder, and it is
+  the user's own device that compiles them into their own build of the game.
 
 ## Redistributed in the APK
 
@@ -57,8 +62,10 @@ A copy of the Apache License 2.0 is at
 * **AssetsTools.NET** — Copyright (c) nesrak1
 * **Mono.Cecil** — Copyright (c) 2008–2015 Jb Evain; Copyright (c) 2008–2011
   Novell, Inc. Used by `RedirectFileReplace.cs` and shipped as
-  `assets/ondevice/bundle-surgery/Mono.Cecil.dll`.
+  `assets/ondevice/bundle-surgery/Mono.Cecil.dll` and
+  `assets/ondevice/mod-weaver/Mono.Cecil.dll`.
   Upstream notice: <https://github.com/jbevain/cecil/blob/master/LICENSE.txt>.
+* **AssetRipper.Primitives** — Copyright (c) AssetRipper contributors
 * **SLF4J** — Copyright (c) QOS.ch
 
 ### BSD family

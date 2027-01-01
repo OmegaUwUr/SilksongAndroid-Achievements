@@ -101,6 +101,9 @@ namespace SilksongPatches
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         public static void Bootstrap()
         {
+            // Without a Steam session (a GOG sign-in) there is nothing to connect
+            // to, and looking for it blocks the main thread for seconds a time.
+            if (!Settings.GetBool("steam_achievements", true)) return;
             if (bootstrapped || (!RepairEnabled && !ManualCheck)) return;
             bootstrapped = true;
 

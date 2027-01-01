@@ -44,9 +44,11 @@ STEPS="${STEPS:-5,6}"
 
 PKG="${PKG:-com.hollowknightsilksong.steamsync}"
 APP_LABEL="${APP_LABEL:-Silksong SteamSync}"
-# The version the stock engine reports. The depot is stamped with an internal
-# branch build of the same numeric version and must be normalised to this.
-UNITY_VERSION="${UNITY_VERSION:-6000.0.50f1}"
+# The version the engine reports, which every serialized file is normalised to:
+# the game's files may carry another (the game before its 6000.0.61f1 update
+# was stamped with an internal 6000.0.50f1 branch, and is built with
+# UNITY_VERSION=6000.0.52f1). Must be the engine fetch-unity.sh fetched.
+UNITY_VERSION="${UNITY_VERSION:-6000.0.61f1}"
 # GraphicsDeviceType: 21=Vulkan. Android has no OpenGLCore(17), which is what a
 # Linux build leaves behind.
 GFX_APIS="${GFX_APIS:-21}"
@@ -230,6 +232,10 @@ step_5_apk_shell() {
                   android:exported="false" android:process=":launcher"
                   android:label="Steam account"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name="dev.silksong.launcher.GogLoginActivity"
+            android:exported="false" android:process=":launcher"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name="dev.silksong.launcher.SettingsActivity"
             android:exported="false" android:process=":launcher"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
@@ -240,6 +246,10 @@ step_5_apk_shell() {
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name="dev.silksong.launcher.LogActivity"
+            android:exported="false" android:process=":launcher"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name="dev.silksong.launcher.ModsActivity"
             android:exported="false" android:process=":launcher"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
@@ -254,6 +264,14 @@ step_5_apk_shell() {
             android:exported="false" android:process=":builder" />
         <service android:name="dev.silksong.launcher.MonoServiceAlt"
             android:exported="false" android:process=":builder2" />
+        <!--
+          Owns the signed-in Steam session while the game runs. It shares the
+          launcher's process, and libsteam_api in the game process reaches it
+          over a local socket. Without this entry startForegroundService
+          returns null and no achievement ever reaches Steam.
+        -->
+        <service android:name="dev.silksong.launcher.AchievementService"
+            android:exported="false" android:process=":launcher" />
 XML
 )
         # The heredoc above is quoted, so that the XML is taken literally and
@@ -276,6 +294,16 @@ XML
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="$TARGET_SDK" />
     <uses-feature android:glEsVersion="0x00030002" android:required="true" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- AchievementService runs in the foreground while the game is up. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!--
+      Haptics. The game mixes vibration every frame and hands it to InControl,
+      whose UnityInputDevice.Vibrate is an empty method on Android, so
+      AndroidRumble plays it through the platform Vibrator instead, and that
+      needs this. A normal permission: granted at install, never prompted for,
+      and inert if the device has no actuator.
+    -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!--
       Ending a builder process when a build is cancelled goes down the
       binding now, but this is still what clears a straggler left by a run
@@ -337,11 +365,31 @@ XML
                  android:largeHeap="true"
                  android:hasFragileUserData="true" $app_attrs>
 $launcher_block
+        <!--
+          resizeableActivity is TRUE, and that is a fix rather than a default.
+          A non-resizeable activity on a large screen (a foldable's inner
+          display, a tablet) is put into size compatibility mode: the system
+          gives it a phone-shaped window in the middle of the panel and fills
+          the rest with black. That is the "black bars top and bottom" report
+          from a Galaxy Z Fold 6, and it happens before a single line of the
+          game runs.
+
+          The usual reason to opt out is that a resizeable activity can be put
+          into split screen and resized under you. Both are handled: every
+          config that can change is in configChanges above, so the activity is
+          never recreated (a recreation here would restart the game), and
+          ResolutionGuard follows the window's shape whatever it becomes.
+
+          screenOrientation stays sensorLandscape. It is honoured in full
+          screen and ignored in split screen, which is the right behaviour in
+          both: the game is landscape, and a window the user has shaped by
+          hand is the user's business.
+        -->
         <activity android:name="dev.silksong.shell.GameActivity"
             android:exported="true" android:launchMode="singleTask"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
             android:screenOrientation="sensorLandscape"
-            android:resizeableActivity="false"
+            android:resizeableActivity="true"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 $game_filter
             <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
@@ -389,12 +437,19 @@ EOF
 
     # This APK uses the generated manifest above, not the AAR's manifest.
     # Check the compiled manifest too: a successful Kotlin build cannot catch
-    # a missing activity, which crashes startActivity() on the device.
+    # a missing activity, which crashes startActivity() on the device, or a
+    # missing service, which silently switches achievements off.
     if (( have_launcher )); then
         "$(bt_tool "$bt" aapt2)" dump xmltree "$sh/base.apk" \
             --file AndroidManifest.xml > "$sh/manifest-tree.txt"
-        grep -Fq 'dev.silksong.launcher.AchievementViewerActivity' "$sh/manifest-tree.txt" \
-            || fail "Packaged manifest is missing AchievementViewerActivity"
+        local need
+        for need in dev.silksong.launcher.AchievementViewerActivity \
+                    dev.silksong.launcher.SteamAccountActivity \
+                    dev.silksong.launcher.AchievementService \
+                    android.permission.FOREGROUND_SERVICE; do
+            grep -Fq "$need" "$sh/manifest-tree.txt" \
+                || fail "Packaged manifest is missing $need"
+        done
     fi
 
     # GameActivity and the activity that hosts the player (shell/*.java) are
@@ -410,12 +465,16 @@ EOF
     mkdir -p "$sh/src"
     cp -f "$SCRIPT_DIR/shell/GameActivity.java" "$sh/src/"
     cp -f "$SCRIPT_DIR/shell/PlayerActivity.java" "$sh/src/"
+    cp -f "$SCRIPT_DIR/shell/SecondaryDisplay.java" "$sh/src/"
+    cp -f "$SCRIPT_DIR/shell/DirectPresent.java" "$sh/src/"
+    cp -f "$SCRIPT_DIR/shell/FrameDeadline.java" "$sh/src/"
 
     local unity_classes="$VARIATION/Classes/classes.jar"
     local cp="$unity_classes:$android_jar"
     # fixed: never changes between rebuilds. changed: rebuilt every time.
     local fixed=() changed=()
-    local srcs=("$sh/src/PlayerActivity.java" "$sh/src/GameActivity.java")
+    local srcs=("$sh/src/PlayerActivity.java" "$sh/src/GameActivity.java" "$sh/src/SecondaryDisplay.java"
+                "$sh/src/DirectPresent.java" "$sh/src/FrameDeadline.java")
     if (( have_launcher )); then
         cp="$cp:$sh/aar/classes.jar"
         changed+=("$sh/aar/classes.jar")
