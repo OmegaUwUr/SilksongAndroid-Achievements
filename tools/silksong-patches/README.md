@@ -49,14 +49,36 @@ has already caught a `ReadSource` value that does not exist, a TextMeshPro
 property spelled differently in Team Cherry's fork, and a missing
 `TeamCherry.TK2D` reference.
 
+For the dual-screen layout, HUD routing and input regressions:
+
+```powershell
+pwsh tools\silksong-patches\test.ps1
+```
+
+This runs the real gesture recognizer and coordinate mapping against Unity's
+managed types, plus the Android touch buffer on the JVM. It covers scaled and
+inset surfaces, bottom-tab hit coordinates, header/body/footer isolation, HUD
+framing, render-scope restoration (including failure paths), fast taps,
+cancellation, pinch, flings, resize/background resets, the map's zoom slider, and queue
+overflow.
+It needs the player module, an
+Android SDK and a JDK, but not a game depot or a running Unity player.
+
 ## What is here
 
 | | |
 | --- | --- |
-| `ResolutionConfigurator` | render resolution, from the launcher's setting |
+| `ResolutionConfigurator` | the resolution the player chose, remembered across launches; shape matched to the window; landscape only |
+| `AspectGate` | fill screens the game letterboxes — foldables, 4:3 — when switched on |
 | `IntroSkipper` | optionally skip the studio logos and opening quote |
-| `AnimatorRebindFix` | rebind animators that load disabled, so they play |
-| `WormAnimatorFix` | the off-camera frozen sand worm in Blasted Steps |
+| `TrapProbe` | live on-device diagnosis for stuck props; off unless asked for |
+| `AndroidRumble` | vibration: the game mixes it, Android never played it |
+| `GamepadCommandAlias` | pause and inventory on PlayStation/Xbox pads, whose middle buttons the game never bound |
+| `TapLatch` | a gamepad tap or quick re-press shorter than a frame is held for one frame instead of lost |
+| `TriggerClick` | a trigger's digital click (ZL/ZR on Switch pads, Thor "Digital" triggers, a light tap) counts as a full pull |
+| `PadEventOrder` | an Android pad's events are applied in arrival order, so two buttons changing at once are never dropped as "stale" |
+| `FrameDeadlineHint` | with Direct present on, reports each frame's work to Android's performance hints so frames make the compositor's deadline |
+| `InputProbe` | live on-device diagnosis for dropped inputs; off unless asked for |
 | `ShaderWarmup` | prewarm shader variants to cut first-encounter hitches |
 | `InventoryTouchInput` | touch control for the game's own inventory |
 | `SteamAchievementRepair` | startup/lifecycle reconciliation for achievements missed by older builds or transient failures |
@@ -65,7 +87,7 @@ property spelled differently in Team Cherry's fork, and a missing
 | `PerfOverlay`, `ProfilerTopMarkers` | on-device performance readouts |
 | `InjectionProbe` | proves the assembly is live, and logs the settings it sees |
 | `Settings` | reads the launcher's settings file |
-| `dualscreen/` | the second screen — see `DUALSCREEN-V2.md` |
+| `dualscreen/` | the second screen — see `docs/DUALSCREEN-V2.md` and the first visual slice in `docs/DUALSCREEN-V3.md` |
 
 ## Editing them
 

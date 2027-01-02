@@ -76,6 +76,14 @@ namespace SilksongPatches
             get { return ready; }
         }
 
+        // Consistent with the unlock-only ResetAchievements() override below:
+        // the Android bridge never exposes a resettable achievement state, so
+        // v2.5.0's new capability flag must report false rather than throw.
+        public override bool CanResetAchievements
+        {
+            get { return false; }
+        }
+
         // Critical: do not let DesktopPlatform move saves from /default into an
         // account-ID folder after this subsystem is injected.
         public override string UserId
@@ -332,6 +340,15 @@ namespace SilksongPatches
             // then records RoamingSharedData.SetBool(key,true), preserving
             // Silksong's local/shared.dat achievement state too.
             platform.PushAchievementUnlock(achievementId);
+        }
+
+        // v2.5.0 added the per-achievement counterpart of ResetAchievements().
+        // Keep it consistent with CanResetAchievements above and the plural
+        // override below: never expose a destructive Steam-account operation.
+        public override void ResetAchievement(string achievementId)
+        {
+            Debug.LogWarning(Tag + "ResetAchievement(" + achievementId +
+                ") ignored; Android Steam synchronization is unlock-only");
         }
 
         public override void ResetAchievements()

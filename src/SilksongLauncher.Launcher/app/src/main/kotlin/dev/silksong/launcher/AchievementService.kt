@@ -13,6 +13,7 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import `in`.dragonbra.javasteam.enums.EOSType
 import `in`.dragonbra.javasteam.enums.EPersonaState
 import `in`.dragonbra.javasteam.enums.EResult
@@ -57,6 +58,11 @@ class AchievementService : Service() {
         private const val NOTIFICATION_ID = 1030300
         private const val SOCKET_NAME = "silksong-achievements-v1"
         private const val STEAM_TIMEOUT_SECONDS = 25L
+        // Session-loss recovery guard: when storeStats() sees a live session with
+        // no steamID, rebuild at most one fresh session per interval. Patch-side
+        // STORE retries arrive on a ~5s cadence and must not spawn a new Steam
+        // session for every rejection.
+        private const val SESSION_RECOVERY_INTERVAL_MS = 60_000L
         private const val ACTION_NOTIFICATION_DISMISSED = "dev.silksong.launcher.ACHIEVEMENT_NOTIFICATION_DISMISSED"
         private const val ACTION_SAFE_SHUTDOWN = "dev.silksong.launcher.ACHIEVEMENT_SAFE_SHUTDOWN"
         private const val ACTION_GAME_ACTIVE = "dev.silksong.launcher.SILKSONG_GAME_ACTIVE"
@@ -131,6 +137,11 @@ class AchievementService : Service() {
     private val gameWantsPlaying = AtomicBoolean(false)
     private val steamPlaying = AtomicBoolean(false)
     private val playingBlocked = AtomicBoolean(false)
+    // One-shot guard for rebuilding a session whose steamID was wiped. The
+    // patch retries storeStats() on a ~5s cadence; this keeps one rejection
+    // from spawning another Steam session per retry (see SESSION_RECOVERY_INTERVAL_MS).
+    private val recovering = AtomicBoolean(false)
+    @Volatile private var lastRecoveryAttemptMs = 0L
     private val executor: ExecutorService = Executors.newCachedThreadPool()
     // Presence transitions must stay ordered. A cached pool can execute a
     // rapid STOP/START pair out of order, leaving Steam's session state stale.
@@ -351,6 +362,185 @@ class AchievementService : Service() {
     }
 
     /**
+     * Rebuilds a fresh session after storeStats() saw a live READY bridge with
+     * no steamID (or null handles left by a failed rebuild): JavaSteam nulls
+     * steamID on disconnect and never reconnects, so the wiped session cannot be
+     * repaired in place. Kick-offs are spaced by SESSION_RECOVERY_INTERVAL_MS;
+     * transient failures leave ready=true with null handles, so queued unlocks
+     * keep queueing and the next due STORE rejection re-kicks this rebuild.
+     * Sign-in-lost and NotOwned fail cleanly instead of looping. Nothing is
+     * awarded artificially here: writes still flow only from pendingUnlocks.
+     */
+    private fun recoverWipedSteamSession() {
+        LauncherLog.log("Achievements: steamID was wiped; rebuilding a fresh Steam session")
+
+        // Tear the dead session down before building another one, mirroring
+        // requestSteamInitialization's finally-block cleanup so nothing dangles.
+        runCatching { playingSessionSubscription?.close() }
+        playingSessionSubscription = null
+        runCatching { personaStateSubscription?.close() }
+        personaStateSubscription = null
+        runCatching { steam?.close() }
+        steam = null
+        steamUser = null
+        steamUserStats = null
+        steamApps = null
+        steamFriends = null
+        steamPlaying.set(false)
+        playingBlocked.set(false)
+
+        if (shuttingDown.get()) return
+
+        val credentials = TokenStore(this).read()
+        if (credentials == null) {
+            failReady("Achievement session recovery failed: no Steam credentials")
+            return
+        }
+
+        try {
+            // Mirrors initializeSteam() step-for-step. The instance is a fresh,
+            // single-use SteamSession: JavaSteam sessions cannot be reused.
+            val session = SteamSession()
+            steam = session
+
+            playingSessionSubscription = session.subscribe(PlayingSessionStateCallback::class.java) { state ->
+                playingBlocked.set(state.isPlayingBlocked)
+                if (state.isPlayingBlocked) {
+                    steamPlaying.set(false)
+                    LauncherLog.log(
+                        "Steam presence: another Steam session is already playing app ${state.playingAppID}; " +
+                            "Silksong presence will wait"
+                    )
+                } else if (gameWantsPlaying.get() && ready.get() && !shuttingDown.get()) {
+                    runCatching { presenceExecutor.execute { applySteamPlayingState(true) } }
+                }
+            }
+
+            sessionAccount = credentials.accountName
+            session.logOn(credentials)
+            LauncherLog.log("Achievements: recovery authenticated with Steam")
+            LauncherLog.log("Achievements: verifying Silksong license with Steam")
+            SteamOwnership.requireOwned(session)
+
+            val depot = DepotLocation.resolve(this)
+            if (depot == null || !DepotFetcher.isPresent(depot)) {
+                throw IllegalStateException("game was not installed through the launcher Steam depot path")
+            }
+            LauncherLog.log("Achievements: recovery verified the launcher Steam depot")
+
+            val user = session.steamClient.getHandler(SteamUser::class.java)
+                ?: throw IllegalStateException("JavaSteam SteamUser handler unavailable")
+            val stats = session.steamClient.getHandler(SteamUserStats::class.java)
+                ?: throw IllegalStateException("JavaSteam SteamUserStats handler unavailable")
+            val apps = session.steamClient.getHandler(SteamApps::class.java)
+                ?: throw IllegalStateException("JavaSteam SteamApps handler unavailable")
+            val friends = session.steamClient.getHandler(SteamFriends::class.java)
+                ?: throw IllegalStateException("JavaSteam SteamFriends handler unavailable")
+            if (user.steamID == null) throw IllegalStateException("Steam logged on but account SteamID is unavailable")
+            // Handlers must be live before fetchUserStats(), which reads steamUser.
+            steamUser = user
+            steamUserStats = stats
+            steamApps = apps
+            steamFriends = friends
+            SteamProfile.save(this, credentials.accountName, friends.getPersonaName())
+
+            personaStateSubscription = session.subscribe(PersonaStateCallback::class.java) { state ->
+                val localSteamId = steamUser?.steamID
+                if (localSteamId != null && state.friendId == localSteamId) {
+                    SteamProfile.save(this, credentials.accountName, state.playerName)
+                    LauncherLog.log(
+                        "Steam presence: server persona=${state.personaState}, " +
+                            "gameApp=${state.gamePlayedAppId}, gameName=${state.gameName.ifBlank { "-" }}"
+                    )
+                }
+            }
+
+            friends.requestFriendInfo(user.steamID!!)
+            LauncherLog.log("Achievements: recovery requesting authoritative Steam achievement state for app $APP_ID")
+            val snapshot = fetchUserStats()
+            rebuildAchievementIndex(snapshot)
+            if (achievementLocations.isEmpty()) {
+                throw IllegalStateException("Steam returned no named Silksong achievements in the user-stats schema")
+            }
+
+            if (!running.get() || shuttingDown.get()) return
+            ready.set(true)
+            serviceReady = true
+            LauncherLog.log("Achievements: recovery succeeded; ${achievementLocations.size} Steam achievement API names mapped")
+            updateNotification("Connected to Steam • ${achievementLocations.size} achievements tracked")
+
+            // If GameActivity became active while the bridge was down, honor
+            // that lifecycle signal now on the fresh session.
+            runCatching { presenceExecutor.execute { applySteamPlayingState(gameWantsPlaying.get()) } }
+        } catch (t: Throwable) {
+            if (t is SteamOwnership.NotOwned) ownershipDenied = true
+            // Drop the half-built recovery session so nothing dangles behind it.
+            runCatching { playingSessionSubscription?.close() }
+            playingSessionSubscription = null
+            runCatching { personaStateSubscription?.close() }
+            personaStateSubscription = null
+            runCatching { steam?.close() }
+            steam = null
+            steamUser = null
+            steamUserStats = null
+            steamApps = null
+            steamFriends = null
+            steamPlaying.set(false)
+            playingBlocked.set(false)
+
+            if (!shuttingDown.get()) {
+                when {
+                    CloudAccount.isSignInLost(t) -> {
+                        // A dead token fails the same way forever: report it and let
+                        // the launcher's sign-out flow ask for a fresh one. ready stays
+                        // false, so STORE rejections stop re-triggering recovery.
+                        LauncherLog.log("Achievements: recovery hit an expired Steam sign-in; not retrying until sign-in is renewed", t)
+                        failReady("Achievement Steam session failed", t)
+                    }
+                    t is SteamOwnership.NotOwned -> {
+                        // Ownership cannot change by retrying: stop and surface it.
+                        LauncherLog.log("Achievements: recovery hit a non-owned Silksong license; not retrying", t)
+                        failReady("Achievement Steam session failed", t)
+                    }
+                    else -> {
+                        // Transient (network or CM hiccup): leave ready=true with
+                        // null handles so unlocks keep queueing and the next due
+                        // STORE rejection re-kicks the rebuild, instead of going
+                        // dark until a service restart.
+                        LauncherLog.log("Achievements: recovery failed; retrying automatically on the next Steam request", t)
+                        updateNotification("Steam link dropped • retrying automatically")
+                    }
+                }
+            }
+        } finally {
+            recovering.set(false)
+        }
+    }
+
+    /**
+     * Rate-limited kick-off for [recoverWipedSteamSession], called from every
+     * storeStats() rejection that can only follow a READY bridge (null handles
+     * or a wiped steamID). Callers are already under storeLock, which keeps the
+     * due-check race-free; [recovering] allows one dispatch at a time and
+     * SESSION_RECOVERY_INTERVAL_MS spaces attempts for the patch's ~5s STORE
+     * retry cadence.
+     */
+    private fun kickOffSessionRecovery() {
+        val now = SystemClock.elapsedRealtime()
+        val due = lastRecoveryAttemptMs == 0L || now - lastRecoveryAttemptMs >= SESSION_RECOVERY_INTERVAL_MS
+        if (due && !shuttingDown.get() && recovering.compareAndSet(false, true)) {
+            lastRecoveryAttemptMs = now
+            try {
+                executor.execute { recoverWipedSteamSession() }
+            } catch (error: java.util.concurrent.RejectedExecutionException) {
+                // The dispatch never ran, so don't make the next STORE wait an interval.
+                lastRecoveryAttemptMs = 0L
+                recovering.set(false)
+            }
+        }
+    }
+
+    /**
      * Publishes the account as ONLINE, then announces AppID 1030300 through
      * Steam's normal ClientGamesPlayed path. ClientGamesPlayed by itself does
      * not make an Offline persona visible to friends/profile viewers.
@@ -557,9 +747,28 @@ class AchievementService : Service() {
             LauncherLog.log("StoreStats: no pending achievement changes")
             return@synchronized true
         }
-        val statsHandler = steamUserStats ?: return@synchronized false
-        val user = steamUser ?: return@synchronized false
-        val steamId = user.steamID ?: return@synchronized false
+        val statsHandler = steamUserStats ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUserStats handler is null")
+            // The bridge reached READY once, so a null handle here means a
+            // torn-down or failed rebuild: allow the same rate-limited retry.
+            kickOffSessionRecovery()
+            return@synchronized false
+        }
+        val user = steamUser ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUser handle is null")
+            // Same story as the stats handler above: READY once, now torn down.
+            kickOffSessionRecovery()
+            return@synchronized false
+        }
+        val steamId = user.steamID ?: run {
+            LauncherLog.log("StoreStats rejected: SteamUser has no steamID (not logged on?)")
+            // JavaSteam nulls steamID on disconnect and never reconnects, so a
+            // live session without one is unrecoverable in place. Kick off the
+            // rate-limited rebuild; every kick-off lands under storeLock, which
+            // keeps the due-check race-free against concurrent rejections.
+            kickOffSessionRecovery()
+            return@synchronized false
+        }
 
         for (attempt in 1..2) {
             try {
