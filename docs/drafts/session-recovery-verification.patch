@@ -1,0 +1,33 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,6 +13,6 @@
+ - The README merges both documents: upstream v2.5.0's setup, updating, freeing-space, mod-support, and legal sections plus the fork's Steam, achievement, and UI sections.
+ 
+-Verification state: the merge is complete at the tree level. No APK has been built from it yet, and no device testing on the AYN Thor Max has been done for this revision.
++Verification state (2027-01-02): the user built the APK through GitHub Actions, installed it on an AYN Thor (Android 13), ported the game, and confirmed that missing achievements synced to Steam. Device logs verify automatic recovery from a wiped Steam session using the saved token, followed by Steam accepting six pending achievements without manual re-login. Steam-reflected playing presence also resumed and cleared on game stop. See section 7 of `docs/INTEGRATION-2.5.0.md` for evidence and verification scope.
+ ## 1.0.3-achievements.22
+ 
+ Cleans up the portrait launcher dashboard based on device UI testing without replacing or generating game artwork.
+diff --git a/docs/INTEGRATION-2.5.0.md b/docs/INTEGRATION-2.5.0.md
+--- a/docs/INTEGRATION-2.5.0.md
++++ b/docs/INTEGRATION-2.5.0.md
+@@ -154,3 +154,18 @@
+   the APK pipeline via GitHub Actions `build-apk.yml`.
+ - Push/publish blocked on GitHub SSH key confirmation; fork/PR target TBD by
+   the user. Nothing is pushed without explicit approval.
++
++## 7. Device verification: automatic Steam-session recovery
++
++On 2027-01-02, the user reported building and installing the APK after pushing
++`1a1bba5`, porting the game, and seeing the missing achievements sync to Steam.
++
++Evidence: `silksong-log-20270102-120948.txt`, AYN Thor, Android 13:
++
++- 12:04:17: STORE rejected a missing SteamID and triggered a fresh-session rebuild.
++- 12:04:19: recovery authenticated using the saved refresh token, without manual re-login.
++- 12:04:20: ownership and depot checks completed; recovery mapped 56 achievement names.
++- 12:04:23: the next STORE retry submitted six achievements in two stat blocks; Steam returned `OK`, `outOfDate=false`, and `failedValidation=0`, followed by STORE success (log lines 367-389).
++- Steam reflected Online presence with AppID 1030300 at 12:04:21 and cleared playing state after GameActivity stopped at 12:06:33 (log lines 383-394).
++
++This capture verifies successful automatic recovery and achievement writes. Transient-failure retry spacing and terminal expired-token/ownership-denial paths still require separate device exercises. The user reports that the functionality they tested works; this log does not independently establish full dual-screen or controller coverage.
