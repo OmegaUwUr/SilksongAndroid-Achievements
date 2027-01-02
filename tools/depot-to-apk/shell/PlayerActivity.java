@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.WindowManager;
@@ -40,6 +41,7 @@ public class PlayerActivity extends Activity implements IUnityPlayerLifecycleEve
 {
     // Name fixed by the engine's native code. Do not rename.
     protected UnityPlayerForActivityOrService mUnityPlayer;
+    private SecondaryDisplay secondaryDisplay;
 
     @Override protected void onCreate(Bundle savedInstanceState)
     {
@@ -56,6 +58,7 @@ public class PlayerActivity extends Activity implements IUnityPlayerLifecycleEve
         // native libraries and brings up the render surface. Everything that
         // has to be in place first -- the staged libraries, the data package --
         // is done by GameActivity before it calls up into here.
+        secondaryDisplay = new SecondaryDisplay(this);
         mUnityPlayer = new UnityPlayerForActivityOrService(this, this);
         setContentView(mUnityPlayer.getFrameLayout());
         mUnityPlayer.getFrameLayout().requestFocus();
@@ -65,6 +68,7 @@ public class PlayerActivity extends Activity implements IUnityPlayerLifecycleEve
     {
         // Before super: the player tears down the native side, and the
         // Activity is still fully alive for that.
+        if (secondaryDisplay != null) secondaryDisplay.onDestroy();
         if (mUnityPlayer != null) mUnityPlayer.destroy();
         super.onDestroy();
     }
@@ -72,13 +76,26 @@ public class PlayerActivity extends Activity implements IUnityPlayerLifecycleEve
     @Override protected void onStart()
     {
         super.onStart();
+        if (secondaryDisplay != null) secondaryDisplay.onStart();
         if (mUnityPlayer != null) mUnityPlayer.onStart();
     }
 
     @Override protected void onStop()
     {
+        if (secondaryDisplay != null) secondaryDisplay.onStop();
         super.onStop();
         if (mUnityPlayer != null) mUnityPlayer.onStop();
+    }
+
+    // Called by the dual-screen patch through JNI, from Unity's thread.
+    public void setSecondaryDisplayEnabled(boolean enabled)
+    {
+        secondaryDisplay.setEnabled(enabled);
+    }
+
+    public double[] pollSecondaryDisplayTouches()
+    {
+        return secondaryDisplay.poll();
     }
 
     @Override protected void onResume()
@@ -126,6 +143,43 @@ public class PlayerActivity extends Activity implements IUnityPlayerLifecycleEve
     // that arrive at the Activity instead have to be handed over explicitly --
     // gamepad buttons and sticks in particular, which is the difference
     // between a controller working and appearing dead.
+
+    // A controller's key repeats never reach the player (issue #17).
+    //
+    // Android repeats a held key: 400 ms after the press, then every 50 ms, a
+    // fresh ACTION_DOWN stamped with the moment it was generated. Nothing here
+    // wants them -- the game only asks whether a button is held, and InControl
+    // makes its own repeats for menus -- and they do real harm. Unity's Input
+    // System drops any pad event older than the last one it applied, and a
+    // repeat generated just before the button is let go can reach it first
+    // and look newer. The release is then thrown away: the button reads held
+    // until the pad next reports anything, a tap turns into a charge slash,
+    // and the next press is swallowed because the button is "already down".
+    // On an AYN Thor, 15 of 42 releases timed just after a repeat stuck, and
+    // none of those timed between repeats.
+    //
+    // Here rather than in onKeyDown: this sees every key event for the window,
+    // including the ones the render surface takes on its own and the ones
+    // SecondaryDisplay forwards from the second screen. Keyboards keep theirs.
+    @Override public boolean dispatchKeyEvent(KeyEvent event)
+    {
+        if (isControllerRepeat(event.getAction(), event.getRepeatCount(), event.getSource(), event.getKeyCode()))
+            return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    static boolean isControllerRepeat(int action, int repeatCount, int source, int keyCode)
+    {
+        if (action != KeyEvent.ACTION_DOWN || repeatCount == 0) return false;
+        boolean controller =
+            (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        boolean gamepadButton =
+            (keyCode >= KeyEvent.KEYCODE_BUTTON_A && keyCode <= KeyEvent.KEYCODE_BUTTON_MODE) ||
+            (keyCode >= KeyEvent.KEYCODE_BUTTON_1 && keyCode <= KeyEvent.KEYCODE_BUTTON_16);
+        return controller || gamepadButton;
+    }
+
     @Override public boolean onKeyDown(int keyCode, KeyEvent event)
     {
         return injected(event) || super.onKeyDown(keyCode, event);

@@ -192,6 +192,48 @@ WORKER
 chmod +x obj/.cc
 export CLANG CXXFLAGS DEF INC TGT
 
+# ── the pool ─────────────────────────────────────────────────────────────────
+#
+# Runs obj/.cc over every line of $1, $JOBS at a time.
+#
+# xargs -P where the device has it, which is toybox from Android 11 on. Android
+# 8 to 10 ship a toybox xargs with no -P at all: it rejects the option and
+# exits before running anything, so every unit "produced no object" and no
+# compiler ever said why (issue #69, an Android 8.1 phone). Probed rather than
+# keyed on the API level, because a vendor can ship any toybox it likes.
+#
+# The fallback deals the list into $JOBS lanes and runs each lane as one
+# background loop. That is a fixed split rather than a refilling pool, so a
+# lane that drew slow units finishes last; dealing the largest-first list in a
+# snake (0..J-1, then J-1..0) keeps the lanes' totals close.
+if xargs -P 1 true < /dev/null > /dev/null 2>&1; then
+    XARGS_P=1
+else
+    XARGS_P=0
+    echo "### xargs has no -P here; compiling in $JOBS fixed lanes"
+fi
+
+run_pool() {
+    if [ "$XARGS_P" = 1 ]; then
+        xargs -P "$JOBS" -n 1 sh obj/.cc < "$1"
+        return
+    fi
+    rm -f obj/.lane.*
+    i=0
+    while read -r f; do
+        k=$((i % JOBS))
+        [ $(( (i / JOBS) % 2 )) -eq 1 ] && k=$((JOBS - 1 - k))
+        printf '%s\n' "$f" >> "obj/.lane.$k"
+        i=$((i + 1))
+    done < "$1"
+    for lane in obj/.lane.*; do
+        [ -f "$lane" ] || continue
+        ( while read -r f; do sh obj/.cc "$f" < /dev/null; done < "$lane" ) &
+    done
+    wait
+    rm -f obj/.lane.*
+}
+
 # ── precompiled headers ──────────────────────────────────────────────────────
 #
 # Every one of the 946 generated C++ units opens with #include "pch-cpp.hpp",
@@ -288,10 +330,9 @@ compile_all() {
         # little core.
         #
         # xargs -P keeps $JOBS running at all times, starting a new unit the
-        # moment one finishes. It is absent from toybox's --help but present
-        # and working.
-        CC_LANG="$lang" CC_STD="$std" CC_PREFIX="$prefix" CC_PCH="$pch" CC_TREE="$tree" \
-            xargs -P "$JOBS" -n 1 sh obj/.cc < obj/.todo
+        # moment one finishes -- where the device has it. See run_pool.
+        export CC_LANG="$lang" CC_STD="$std" CC_PREFIX="$prefix" CC_PCH="$pch" CC_TREE="$tree"
+        run_pool obj/.todo
 
         # Every unit must have produced an object, and this is checked rather
         # than assumed. The link allows undefined symbols, so a phase that
@@ -306,7 +347,9 @@ compile_all() {
         done < obj/.todo
         if [ "$failed" -gt 0 ]; then
             echo "### FAILED: $failed of $built translation units produced no object" >&2
-            grep -m 5 'error:' err.log >&2
+            # A compiler that never started, or was killed, says nothing with
+            # "error:" in it, and the summary line alone names no cause.
+            grep -m 5 'error:' err.log >&2 || tail -5 err.log >&2
             exit 1
         fi
     fi
@@ -460,9 +503,33 @@ echo "### PHASE D: linking libil2cpp.so"
 # for Android, so it has to be asked. Nothing is lost on a 4 KB device -- the
 # alignment is padding between segments, which such a kernel maps happily, and
 # every other .so in the APK is already built this way.
+# Only the compile flags are covered by the signature above ($TGT, $DEF, $INC,
+# $CXXFLAGS), so changing anything on this line rebuilds nothing: obj/ survives
+# and the relink takes about eight seconds. That is deliberate and worth
+# knowing when testing a link flag -- it is a cheap experiment, not a
+# twenty-minute one.
+#
+# --no-undefined is what turns a short link into a failure here rather than a
+# crash twenty minutes later on someone else's device. -shared allows undefined
+# symbols by default, so a generated tree that is missing translation units --
+# a conversion killed part-way, a phase that compiled nothing -- still links,
+# into an engine that is a few megabytes short and dies in the dynamic linker
+# at launch. The engine reports that as
+#
+#   dlopen failed: library "libil2cpp.so" not found
+#
+# which names neither the file it did find nor the symbol it could not
+# resolve, because it is the error from the fallback lookup by soname and not
+# from the load that actually failed. Two separate incidents have now been
+# spent working back from that sentence.
+#
+# It is compatible with --allow-shlib-undefined below: that one is about
+# unresolved references inside the shared libraries being linked AGAINST, this
+# one is about symbols nothing on the link line defines at all.
 "$USR/bin/clang++" $TGT -shared -fPIC -fuse-ld=lld -nostdlib++ \
     -Wl,-soname,libil2cpp.so \
     -Wl,-z,max-page-size=16384 \
+    -Wl,--no-undefined \
     -o "$ROOT/libil2cpp.so" obj/*.o "$BASELIB" \
     -lc++_static -lc++abi -llog -lm -ldl -lc \
     -Wl,--allow-shlib-undefined >>err.log 2>&1

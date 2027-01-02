@@ -5,10 +5,22 @@
 //   downloadFile(appId, filename)    → byte[] (HTTP fetch + ZIP decompress
 //                                      if Steam served compressed)
 //
+// Mirrors the .NET launcher's SteamKit2CloudSaveStore architecture but
+// flat — no manifest cache or write queue (Phase 1c/1d adds the upload
+// side). The download protocol is straight from the C# implementation:
+//
+//   1. Cloud.ClientFileDownload returns { url_host, url_path, use_https,
+//      request_headers, file_size, raw_file_size }.
+//   2. HTTP GET url_host + url_path with the headers attached.
+//   3. If raw_file_size > 0 AND raw_file_size != file_size AND the
+//      payload begins with the PK\x03\x04 ZIP magic, decompress as a
+//      single-entry ZIP archive.
+//
 // HTTP is via OkHttp 5 (already a transitive dep through ktor/JavaSteam).
 
 package dev.silksong.launcher
 
+import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientBeginFileUpload_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientCommitFileUpload_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientFileDownload_Request
@@ -44,6 +56,7 @@ class SteamCloudClient(session: SteamSession) {
         val timestampUnix: Long,
     )
 
+    /** Enumerates every cloud file the user has for [appId]. Paginated. */
     fun enumerateFiles(appId: Int): List<CloudFile> {
         val all = mutableListOf<CloudFile>()
         var startIndex = 0
@@ -75,6 +88,11 @@ class SteamCloudClient(session: SteamSession) {
         return all
     }
 
+    /**
+     * Downloads a single cloud file. Returns the raw bytes after any
+     * ZIP decompression. Throws on Steam-side errors, HTTP errors, or
+     * timeouts.
+     */
     fun downloadFile(appId: Int, filename: String): ByteArray {
         val req = CCloud_ClientFileDownload_Request.newBuilder()
             .setAppid(appId)
@@ -100,6 +118,11 @@ class SteamCloudClient(session: SteamSession) {
             if (!httpResp.isSuccessful)
                 throw RuntimeException("HTTP ${httpResp.code} fetching $filename")
             val raw = httpResp.body?.bytes() ?: ByteArray(0)
+
+            // Steam may serve the file compressed. The .NET launcher
+            // detects this via the ZIP magic header (PK\x03\x04) instead
+            // of trusting body.encrypted etc., which has been seen to
+            // misreport. We do the same.
             val rawFileSize = body.rawFileSize
             val fileSize = body.fileSize
             val isZipped = rawFileSize > 0 &&
@@ -123,6 +146,7 @@ class SteamCloudClient(session: SteamSession) {
     }
 
     private fun decompressZip(zipBytes: ByteArray): ByteArray {
+        // Steam wraps the file in a single-entry ZIP archive named "data".
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             val entry = zip.nextEntry
                 ?: throw RuntimeException("ZIP archive has no entries")
@@ -137,6 +161,32 @@ class SteamCloudClient(session: SteamSession) {
         }
     }
 
+    /**
+     * Uploads [rawContent] to the cloud as [cloudPath] for [appId],
+     * stamped with [timestampUnix] (server uses this for conflict
+     * resolution + WhichOneIsNewer comparisons across clients).
+     *
+     * Mirrors SteamKit2CloudSaveStore.UploadFileAsync in the .NET
+     * launcher:
+     *
+     *   1. SHA1 the RAW (pre-compression) bytes — this is the identity
+     *      Steam uses to dedupe and the commit step echoes it back to
+     *      confirm we shipped what we said we'd ship.
+     *   2. ZIP-compress if it actually saves bytes.
+     *   3. Cloud.ClientBeginFileUpload → server returns one or more
+     *      ClientCloudFileUploadBlockDetails entries describing the
+     *      HTTP transfers we need to perform.
+     *   4. For each block, HTTP PUT (or POST when http_method == 2)
+     *      to url_host + url_path with the request_headers attached
+     *      and either the slice (block_offset .. +block_length) of
+     *      the upload bytes or explicit_body_data if the server
+     *      supplied it.
+     *   5. Cloud.ClientCommitFileUpload with transfer_succeeded =
+     *      true/false. The commit MUST run even on failure so Steam
+     *      releases its server-side reservation; otherwise subsequent
+     *      uploads of the same file return TooManyPending until the
+     *      lease expires.
+     */
     fun uploadFile(
         appId: Int,
         cloudPath: String,
@@ -161,11 +211,22 @@ class SteamCloudClient(session: SteamSession) {
         val beginResp = cloud.clientBeginFileUpload(beginReq)
             .toFuture().get(30, TimeUnit.SECONDS)
             ?: throw RuntimeException("clientBeginFileUpload returned no response")
+        // DuplicateRequest: Steam already stores these exact bytes (the
+        // game rewrites shared.dat unchanged on every launch). Nothing to
+        // upload, and no lease was taken, so there is nothing to commit.
+        if (beginResp.result == EResult.DuplicateRequest) return
+        if (beginResp.result != EResult.OK)
+            throw RuntimeException("clientBeginFileUpload for $cloudPath returned ${beginResp.result}")
         val begin = beginResp.body
             ?: throw RuntimeException("clientBeginFileUpload response missing body")
 
+        // The commit step MUST run no matter how the block transfers
+        // go — Steam holds a server-side lease on the filename until
+        // we commit (success OR failure) and rejects re-uploads of
+        // the same file with TooManyPending until the lease times out
+        // (~minutes). Track success and report it in the commit body.
         var allBlocksOk = false
-        var commitFailure: Throwable? = null
+        var committed = false
         val octetStream = "application/octet-stream".toMediaType()
         try {
             for (block in begin.blockRequestsList) {
@@ -185,6 +246,8 @@ class SteamCloudClient(session: SteamSession) {
                     reqBuilder.addHeader(h.name, h.value)
                 }
 
+                // http_method enum: 1 = PUT (default), 2 = POST.
+                // Matches the .NET launcher's mapping.
                 val rb = body.toRequestBody(octetStream)
                 if (block.httpMethod == 2) reqBuilder.post(rb) else reqBuilder.put(rb)
 
@@ -203,18 +266,20 @@ class SteamCloudClient(session: SteamSession) {
                 .setTransferSucceeded(allBlocksOk)
                 .build()
             try {
-                cloud.clientCommitFileUpload(commitReq).toFuture().get(30, TimeUnit.SECONDS)
+                val commitResp = cloud.clientCommitFileUpload(commitReq).toFuture().get(30, TimeUnit.SECONDS)
+                committed = commitResp != null && commitResp.result == EResult.OK &&
+                    // No blocks means Steam already holds these bytes; it
+                    // has nothing new to commit then.
+                    (commitResp.body?.fileCommitted == true || begin.blockRequestsCount == 0)
+                if (allBlocksOk && !committed)
+                    LauncherLog.log("Cloud commit rejected for $cloudPath: ${commitResp?.result}")
             } catch (t: Throwable) {
-                commitFailure = t
                 LauncherLog.log("Cloud commit failed for $cloudPath: ${t.message}")
             }
         }
 
-        if (!allBlocksOk)
+        if (!allBlocksOk || !committed)
             throw RuntimeException("Cloud upload failed for $cloudPath")
-        commitFailure?.let {
-            throw RuntimeException("Cloud commit failed for $cloudPath", it)
-        }
     }
 
     /**

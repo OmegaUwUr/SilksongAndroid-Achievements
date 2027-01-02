@@ -38,6 +38,7 @@
 
 #if UNITY_ANDROID && !UNITY_EDITOR
 using System;
+using System.Reflection;
 using UnityEngine;
 using GlobalEnums;
 // Team Cherry ship a forked TextMeshPro under the namespace TMProOld, so the
@@ -69,13 +70,15 @@ public class DsMapView
 
     Vector2 _pan;
     float _zoom = 1f;
-    const float MinZoom = 0.25f;
-    const float MaxZoom = 6f;
+    public const float MinZoom = 0.25f;
+    public const float MaxZoom = 6f;
     float _mapUnitsPerPixel = 0.01f;
     float _nextAssert;
     float _nextCompass;
+    float _nextSweep;
     float _settleUntil;
     bool _forceAssert;
+    bool _sweepDue;
     bool _contentDark;
     bool _backedOff;
     bool _contentOk;
@@ -413,6 +416,15 @@ public class DsMapView
             _nextAssert = 0f;
             _pan = Vector2.zero;
             _zoom = 1f;
+            // The full map's latched framing belongs to the map it was measured
+            // from, so it goes with it. Without this, loading another save
+            // while in full-map mode reopened it at the PREVIOUS save's frame:
+            // Aim kept the old _worldHalf and centre, and since pan and zoom
+            // had just been zeroed the view also looked untouched, so RESET --
+            // which is now offered only when the player has moved something --
+            // was not there to recover with either.
+            _worldLatched = false;
+            _worldAreas = 0;
             _forceAssert = true;
             _zoneBoundsOk = false;
             _lastDropped = 0;
@@ -592,6 +604,34 @@ public class DsMapView
         // The set shrank under us. Only World cares: Area wants one zone anyway.
         if (Mode == Frame.World && _worldAreas > 0 && active < _worldAreas) _forceAssert = true;
 
+        // ...and the set can GROW without anything going dark.
+        //
+        // Every trigger above notices content DISAPPEARING: a scene load
+        // darkening the areas, or the game's own quick map narrowing the world
+        // view back to one zone. Nothing notices the opposite. Buying a map
+        // from Shakra -- or a mod unlocking a region -- adds a zone to the
+        // unlocked set, and what is already on screen stays exactly as lit as
+        // it was, so the count does not move and no re-assert is asked for. The
+        // panel then shows the set it last enabled until something else forces
+        // one, which in practice meant pressing L1: the game opens its own map,
+        // CloseQuickMap darkens the areas on the way out, and the dark detector
+        // above finally fires.
+        //
+        // A slow sweep, rather than a signal to watch, because there is no
+        // cheap one: what a player may map is spread across the save's map
+        // bools, the quill, and whatever a mod has decided today, and
+        // EnableUnlockedAreas is the only thing that knows how to read all of
+        // it. This goes through the ordinary guarded path -- it stands down
+        // while the game has a map up, it is rate-limited, and it backs off
+        // where there is nothing to enable -- so it cannot fight the main
+        // screen. On the full map it is the light check in SweepForNewAreas
+        // rather than a full refresh; see below.
+        if (Time.unscaledTime >= _nextSweep)
+        {
+            _nextSweep = Time.unscaledTime + DsConfig.Int("map_sweep_ms", 2000) / 1000f;
+            _sweepDue = true;
+        }
+
         // Housekeeping, on its own slow tick: keep the compass on Hornet.
         if (Time.unscaledTime >= _nextCompass)
         {
@@ -600,7 +640,7 @@ public class DsMapView
             catch (Exception e) { Debug.LogWarning("[DsMap] compass: " + e.Message); }
         }
 
-        if (!_contentDark && !_forceAssert) return;
+        if (!_contentDark && !_forceAssert && !_sweepDue) return;
         if (Time.unscaledTime < _nextAssert) return;
 
         // The player pressed L1. Stand down.
@@ -622,6 +662,26 @@ public class DsMapView
         if (GameMapShowing) return;
 
         _nextAssert = Time.unscaledTime + DsConfig.Int("map_assert_ms", 100) / 1000f;
+
+        // The full map's periodic sweep, when nothing else asked for a refresh,
+        // only has to answer "has a zone been unlocked since?" -- and the full
+        // refresh below is a very expensive way to ask. It starts with
+        // TryOpenQuickMap, which switches off every zone but the current one,
+        // and WorldMap then switches them all back on: every unlocked zone of
+        // Pharloom toggled off and on, then every visible room measured. On the
+        // device that cost 10-15 ms each time, a dropped frame every two seconds
+        // at 60 fps and a visible hitch at 120 (the FPS counter's 118-119).
+        //
+        // The area map needs none of this -- the current zone is already the
+        // only one active, so its sweep changes nothing and costs nothing.
+        bool sweepOnly = _sweepDue && !_forceAssert && !_contentDark;
+        _sweepDue = false;
+        if (sweepOnly && Mode == Frame.World && _worldAreas > 0 && DsConfig.Bool("map_light_sweep", true))
+        {
+            if (SweepForNewAreas()) _forceAssert = true;
+            else return;
+        }
+
         _forceAssert = false;
 
         try
@@ -854,7 +914,104 @@ public class DsMapView
         return count;
     }
 
+    static MethodInfo s_enableUnlocked;
+    static bool s_enableUnlockedLooked;
+    static readonly object[] s_allZones = { null };
+
+    /// <summary>
+    /// The full map's periodic sweep: switch on any zone unlocked since the
+    /// last refresh, and say whether there was one.
+    ///
+    /// GameMap.EnableUnlockedAreas(null) is the part of WorldMap that decides
+    /// what is unlocked, and on its own it is cheap: a SetActive per zone
+    /// parent, which does nothing to a zone that is already on. The rest of
+    /// WorldMap -- markers, the scroll bounds over every visible room -- and
+    /// our own measurement only need redoing when the set actually changed,
+    /// so a change returns true and the caller does the full refresh.
+    ///
+    /// It is private, hence the reflection. Anything going wrong also returns
+    /// true: the full refresh is always correct, only slower.
+    /// </summary>
+    bool SweepForNewAreas()
+    {
+        if (!s_enableUnlockedLooked)
+        {
+            s_enableUnlockedLooked = true;
+            s_enableUnlocked = typeof(GameMap).GetMethod("EnableUnlockedAreas",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (s_enableUnlocked == null)
+                Debug.LogWarning("[DsMap] GameMap.EnableUnlockedAreas not found; the full map refreshes the slow way");
+        }
+        if (s_enableUnlocked == null) return true;
+
+        // Like the full refresh, it ends by switching the game's own display
+        // quads on, on the MAIN screen. See EnsureContent's finally.
+        bool wasShowing = GameMapShowing;
+        try
+        {
+            s_enableUnlocked.Invoke(_map, s_allZones);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[DsMap] full-map sweep: " + (e.InnerException ?? e).Message);
+            return true;
+        }
+        finally
+        {
+            CameraRenderToMesh.SetActive(CameraRenderToMesh.ActiveSources.GameMap, wasShowing);
+        }
+
+        int now = CountActiveAreas();
+        if (now == _worldAreas) return false;
+        Debug.Log("[DsMap] full map: " + _worldAreas + " -> " + now + " zones; refreshing");
+        return true;
+    }
+
+    /// <summary>
+    /// A point on the panel's map rect, as a 0..1 viewport fraction, turned
+    /// into a position in the GAME MAP's local space -- which is the space
+    /// PlayerData.placedMarkers stores pins in.
+    ///
+    /// Through the render camera rather than by arithmetic on the pan and zoom:
+    /// the camera already is the pan and zoom, so asking it cannot drift out of
+    /// step with what is on screen.
+    /// </summary>
+    public bool TryToMapLocal(Vector2 uv, out Vector2 local)
+    {
+        local = Vector2.zero;
+        if (_map == null || _rooms == null) return false;
+        try
+        {
+            Vector3 world = _rooms.ViewportToWorldPoint(new Vector3(uv.x, uv.y, 0f));
+            local = _map.transform.InverseTransformPoint(world);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>The reverse, for finding which pin a tap landed on.</summary>
+    public bool TryToViewport(Vector2 local, out Vector2 uv)
+    {
+        uv = Vector2.zero;
+        if (_map == null || _rooms == null) return false;
+        try
+        {
+            Vector3 world = _map.transform.TransformPoint(local);
+            Vector3 v = _rooms.WorldToViewportPoint(world);
+            uv = new Vector2(v.x, v.y);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Redraw the game's own pin objects after the list changes.</summary>
+    public void RefreshMarkers()
+    {
+        try { if (_map != null) _map.SetupMapMarkers(); } catch { }
+    }
+
     int _worldAreas;
+
 
     // ── framing ─────────────────────────────────────────────────────────────
 
@@ -1606,9 +1763,34 @@ public class DsMapView
         _zoom = Mathf.Clamp(_zoom * factor, MinZoom, MaxZoom);
     }
 
+    /// <summary>The zoom the player has chosen on top of the framing. 1 is none.</summary>
+    public float ZoomLevel { get { return _zoom; } }
+
+    /// <summary>Set the zoom outright, for the slider. Clamped as a pinch is.</summary>
+    public void SetZoom(float zoom)
+    {
+        if (!(zoom > 0f)) return;
+        _zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
+    }
+
     public void ResetPan() { _pan = Vector2.zero; }
 
     public void ResetZoom() { _zoom = 1f; }
+
+    /// <summary>
+    /// Whether the player has dragged or pinched away from the framing this
+    /// mode opens at.
+    ///
+    /// Exactly the condition under which RESET would do something, which is the
+    /// condition under which it is offered at all: on the area map, which is
+    /// where most of the time is spent, the panel stays clean. Both fields move
+    /// only in Pan, Zoom and the resets below, so this cannot answer yes to a
+    /// framing the player did not choose.
+    /// </summary>
+    public bool ViewMoved
+    {
+        get { return _pan != Vector2.zero || !Mathf.Approximately(_zoom, 1f); }
+    }
 
     /// <summary>
     /// Back to the framing this mode opens at.

@@ -2,14 +2,20 @@
 
 An Android launcher and on-device porting toolkit for **Hollow Knight: Silksong**,
 with Steam sign-in, game downloads, Cloud saves, achievement synchronization,
-and single-screen or dual-screen play. The launcher prepares a native ARM64
-Unity player from your own Linux game files; it is not game streaming and does
-not require the desktop Steam client to run on Android.
+and single-screen or dual-screen play. The same applies to the GOG version of
+the game: game files and cloud saves work there too. The launcher prepares a
+native ARM64 Unity player from your own Linux game files; it is not game
+streaming and does not require the desktop Steam client to run on Android.
 
 This is a community project based on **jakobkhansen's SilksongAndroid**, with
 additional SteamSync and achievement features. It is not an official Team Cherry
 or Valve release.
 
+<p align="center">
+  <img src="docs/icon.png" alt="Silksong Android app icon" width="180" />
+  <br />
+  <em>Thanks to Kaz Kirigiri for artwork and design sketches!</em>
+</p>
 
 <img width="2048" height="1536" alt="IMG_1639" src="https://github.com/user-attachments/assets/c9ddb25d-37a8-4e7e-877c-0f13eb13efed" />
 
@@ -18,9 +24,11 @@ or Valve release.
 ### Game setup and launcher
 
 - **On-device porting:** select an existing Linux depot or download it through
-  Steam. The launcher fetches the required Unity and Android-hosted tools,
+  Steam or GOG. The launcher fetches the required Unity and Android-hosted tools,
   compiles the patches and game assemblies through IL2CPP/C++, and assembles
   the native ARM64 player on the device.
+- **GOG integration (optional):** sign in to GOG and the app downloads the game
+  files from your GOG library and syncs your cloud saves.
 - **Reusable build data:** downloaded tools and conversion/build outputs are
   cached. Source or app changes can require another conversion; cached inputs
   reduce repeated work. The original game folder remains necessary for play.
@@ -75,6 +83,8 @@ or Valve release.
   This does not imply a complete on-screen touch gamepad.
 - **Settings:** automatic Cloud download/upload, skip startup logos/intro,
   performance overlay, and enable/disable the secondary screen.
+- **Mod support (beta):** BepInEx 5 plugin support — install, build, and toggle
+  mods (see [Mod support (beta)](#mod-support-beta)).
 - **Port compatibility patches:** render-resolution configuration, shader warmup,
   animator fixes, and save-file replacement compatibility. These are internal
   port features, not all separate launcher settings.
@@ -102,8 +112,9 @@ adds the following launcher improvements:
 
 Settings → Display offers **Keep game setting**, **Native**, **540p**, **720p**,
 **900p**, **1080p**, and **1440p**. Presets use landscape render height, preserve
-the panel aspect ratio, and are capped at native resolution. Keep game setting
-preserves the saved choice, including the existing one-time 720p default.
+the window aspect ratio, and are capped at the window's short side. Keep game
+setting preserves the game's saved choice; without a saved choice the game
+renders at the size its window provides.
 A chooser appears before launch; disable **Ask before each launch** to reuse the
 saved selection. Cancel aborts launch without saving the chooser changes. The
 in-game resolution menu remains usable.
@@ -155,7 +166,7 @@ unlocks are never undone by these switches.
    [this repository’s Releases](https://github.com/OmegaUwUr/SilksongAndroid-Achievements/releases)
    and install it.
 2. Supply your own game files. Either copy them across from your PC yourself,
-   or let the app fetch them for you by signing in to Steam.
+   or let the app fetch them for you by signing in to Steam or GOG.
 3. Press the button. The app fetches everything it needs and builds the game.
    The build takes 20–30 minutes on a Snapdragon 8 Gen 2, most of it the download and the compile.
 4. Play. Later launches reuse the prepared player, with content, save, and Steam
@@ -178,7 +189,8 @@ DepotDownloader -app 1030300 -depot 1030303 -username <your account> -password <
 ```
 
 Copy the whole `silksong` folder onto the device, as long as it is on
-the device's own storage. Then press **Choose folder** in the app and pick it.
+the device's own storage. Then press **Supply manually** in the app, choose the folder option and
+pick it.
 
 ```
 silksong/                          <-- pick THIS one
@@ -195,10 +207,102 @@ silksong/                          <-- pick THIS one
     └── ...
 ```
 
-**Wherever you put them, leave them there.** The game is several gigabytes of content that
-is never copied into the app: it is read from that folder every time you play, and every
-app update that rebuilds the game reads it too. Deleting or moving the folder stops the
-game from starting. The app leaves a `SILKSONG-DO-NOT-DELETE.txt` in there saying so.
+**The app copies the game files into its own storage** when you start porting, so you need
+about 8 GB of free space for that. Once porting is done the app no longer needs it, so you
+can delete it to get the space back.
+
+If you set the game up with an earlier version of the app that didn't copy, it will copy
+the files on the next rebuild. After that you can delete that folder too.
+
+If you have GOG's Linux installer (`hollow_knight_silksong_<version>.sh`), you can supply that
+instead: put it on the device, press **Supply manually**, choose **The Linux installer from GOG**
+and pick the `.sh` file. Don't run or unpack the installer yourself; the app does that.
+
+## Updating the game
+
+When Silksong gets an update, port the new version:
+
+1. Open **Settings → Reset and re-port** and tick **Also delete the game files**.
+2. Download the game from Steam or GOG again, or choose a folder or GOG installer with the new
+   Linux files (see above), and press **Start porting**.
+
+Your saves and your Steam and GOG sign-ins are kept. The app's settings and the game's own settings
+are reset.
+
+## Freeing space
+
+Once the game is ported, **Settings → Clear build cache** deletes the porting tools (Unity, the
+C++ compiler and the Android sysroot, about 1.4 GB to download) and the compiled C++ cache. The game
+stays playable. The next port or rebuild downloads the tools again and compiles everything from
+scratch, so it takes longer.
+
+## Mod support (beta)
+
+BepInEx 5 plugins work, with one catch: since the games compiles to C++ code to get
+maximum performance, mods need to be compiled too, so installing or removing a mod means
+rebuilding. You can still enable/disable mods without rebuilding.
+
+1. Open **Mods** from the launcher and press **Install a mod from a folder**.
+   Pick the folder the mod came in — the whole folder is copied in, so a mod
+   that is a plugin plus its own libraries and config needs no sorting out.
+2. Say yes when it offers to rebuild, or carry on and rebuild later.
+3. Config files appear in `mods/config` after the first launch.
+
+The Mods screen lists everything it found, marks each one **built** or **not built**, and
+says how many patches it applied and every one it could not. The rebuild is incremental,
+so installing a new mod should not take long.
+
+**What does not work**: transpilers, patch targets computed at runtime,
+`Reflection.Emit`, and loading a DLL discovered at runtime. There is no IL left
+by the time the game runs, so nothing can be patched then. The mods screen
+names every patch a plugin could not apply, before the build starts.
+Plugins with definite missing APIs or required dependencies are marked failed
+and left out, rather than breaking compilation for the other mods.
+
+### The configuration menu
+
+Mods that expose settings expect [BepInEx's Configuration
+Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager/releases) to be there to
+draw them. Install it the same way as any other mod.
+
+Open it with L3+R3. That binding lives in `mods/config/BepInEx.cfg` and because it is a
+BepInEx setting like any other, the menu lists it, under Advanced settings.
+
+### Tested mods
+
+Built and played on device. Links go to the page each was downloaded from.
+
+- [BepInEx 5 + Configuration Manager](https://www.nexusmods.com/hollowknightsilksong/mods/26) (only needed for configuration menu)
+- [AutoMap](https://www.nexusmods.com/hollowknacksilksong/mods/31)
+- [SaveScopedConfig](https://www.nexusmods.com/hollowknacksilksong/mods/1123) (required by AutoMap)
+- [Bonfire Teleport](https://www.nexusmods.com/hollowknacksilksong/mods/156) (use the normal in-game map to teleport)
+- [Stakes of Marika – Rebirth Anywhere](https://www.nexusmods.com/hollowknacksilksong/mods/46) (partial, no custom spawnpoint)
+- [Healthbar & Damage Show](https://www.nexusmods.com/hollowknacksilksong/mods/28)
+- [Completionist Map](https://www.nexusmods.com/hollowknacksilksong/mods/675)
+
+If a mod is not working for you, feel free to open an issue, but I cannot guarantee that
+all mods will be supported.
+
+## Cloud Saves
+
+Sign in to Steam or GOG on the launcher's **Sign in** button and you get that account's cloud
+saves: Steam Cloud, or GOG's cloud saves (the ones GOG Galaxy syncs on Windows and macOS).
+Pull before you play, push when you're done, or let the launcher do both automatically (see
+settings). Save conflicts are handled, but back your saves up if you want to be certain nothing
+is lost.
+
+One account at a time: cloud saves sync with one place, so signing in to Steam signs you out of
+GOG and the other way round, including when you sign in to download the game. To switch, sign
+out and sign in to the other.
+
+Signing in to Steam, by QR code or password, goes through
+[JavaSteam](https://github.com/Longi94/JavaSteam), an open-source Steam client library. Signing
+in to GOG happens on GOG's own login page. Your password is never stored: the only thing kept
+is the login token Steam or GOG issues in return, encrypted, and it never leaves the device.
+
+**Steam save history:** you can also browse the save versions Steam still exposes, restore a
+selected slot with the best available historical shared achievement state, and the current
+local save set is backed up before restoring.
 
 ## How Steam is integrated
 
@@ -344,15 +448,15 @@ should not be assumed to have passed all three.
 
 ## Legal
 
-Silksong is © Team Cherry. The launcher does not bundle the playable game depot;
-you supply your own game files. Game and Steam artwork shown in the launcher
-remains the property of its respective owners. The APK is a build system: it downloads Unity's toolchain, takes *your* game files (supplied by hand,
-or fetched with your own Steam account), and compiles a playable build on your own device.
+This repository and the APK contain **no game content and nothing Unity-made**. Silksong
+is © Team Cherry, and none of its code, art or audio is distributed here. The APK is a
+build system: it downloads Unity's toolchain, takes *your* game files (supplied by hand,
+or fetched with your own Steam or GOG account), and compiles a playable build on your
+own device.
 
 The tooling is MIT-licensed; see [LICENSE](LICENSE). Third-party open-source
 components shipped in the APK are listed in [NOTICE.md](NOTICE.md), which also
 records what the APK deliberately does *not* contain.
-
 
 ## Building from source
 
