@@ -154,3 +154,18 @@ Both sides rewrote parts of these files against the v1.0.3 baseline:
   the APK pipeline via GitHub Actions `build-apk.yml`.
 - Push/publish blocked on GitHub SSH key confirmation; fork/PR target TBD by
   the user. Nothing is pushed without explicit approval.
+
+## 7. Device verification: automatic Steam-session recovery
+
+On 2027-01-02, the user reported building and installing the APK after pushing
+`1a1bba5`, porting the game, and seeing the missing achievements sync to Steam.
+
+Evidence: `silksong-log-20270102-120948.txt`, AYN Thor, Android 13:
+
+- 12:04:17: STORE rejected a missing SteamID and triggered a fresh-session rebuild.
+- 12:04:19: recovery authenticated using the saved refresh token, without manual re-login.
+- 12:04:20: ownership and depot checks completed; recovery mapped 56 achievement names.
+- 12:04:23: the next STORE retry submitted six achievements in two stat blocks; Steam returned `OK`, `outOfDate=false`, and `failedValidation=0`, followed by STORE success (log lines 367-389).
+- Steam reflected Online presence with AppID 1030300 at 12:04:21 and cleared playing state after GameActivity stopped at 12:06:33 (log lines 383-394).
+
+This capture verifies successful automatic recovery and achievement writes. Transient-failure retry spacing and terminal expired-token/ownership-denial paths still require separate device exercises. The user reports that the functionality they tested works; this log does not independently establish full dual-screen or controller coverage.

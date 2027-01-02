@@ -12,7 +12,7 @@ Rebases the achievement fork onto upstream v2.5.0 (`jakobkhansen/SilksongAndroid
 - The fork's package ID `com.hollowknacksilksong.steamsync`, the `Silksong SteamSync` app label, `APP_REVISION`-based APK naming, the aapt2 assertion, the Gradle fork substitution, and the in-app `CREDITS.md`/`NOTICE.md` screens are unchanged.
 - The README merges both documents: upstream v2.5.0's setup, updating, freeing-space, mod-support, and legal sections plus the fork's Steam, achievement, and UI sections.
 
-Verification state: the merge is complete at the tree level. No APK has been built from it yet, and no device testing on the AYN Thor Max has been done for this revision.
+Verification state (2027-01-02): the user built the APK through GitHub Actions, installed it on an AYN Thor (Android 13), ported the game, and confirmed that missing achievements synced to Steam. Device logs verify automatic recovery from a wiped Steam session using the saved token, followed by Steam accepting six pending achievements without manual re-login. Steam-reflected playing presence also resumed and cleared on game stop. See section 7 of `docs/INTEGRATION-2.5.0.md` for evidence and verification scope.
 ## 1.0.3-achievements.22
 
 Cleans up the portrait launcher dashboard based on device UI testing without replacing or generating game artwork.
